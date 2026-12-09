@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}题库管理{% endblock %}
+
+{% block content %}
+<h2>题库管理</h2>
+
+<div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+  <div class="muted">管理员维护题库（新增 / 删除）。</div>
+  <button onclick="location.href='/admin'">返回管理员首页</button>
+</div>
+
+<div id="err" class="error"></div>
+
+<div class="card">
+  <h3>题目列表</h3>
+  <table id="tbl" style="display:none;">
+    <thead>
+      <tr>
+        <th>ID</th>
+        <th>知识点</th>
+        <th style="text-align:left;">题干</th>
+        <th>答案</th>
+        <th>操作</th>
+      </tr>
+    </thead>
+    <tbody id="tbody"></tbody>
+  </table>
+  <div id="empty" class="muted" style="display:none;">暂无题目</div>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+loadCurrentUser("admin");
+function setErr(msg){ document.getElementById("err").innerText = msg || ""; }
+
+async function api(url, method="GET", body=null){
+  const res = await fetch(url, {
+    method,
+    headers: body ? {"Content-Type":"application/json"} : undefined,
+    credentials:"include",
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const json = await res.json().catch(()=> ({}));
+  if(!res.ok){
+    const detail = json.detail ? ("\n\n" + json.detail) : "";
+    throw new Error((json.message || json.error || ("请求失败："+res.status)) + detail);
+  }
+  return json;
+}
+
+async function loadQs(){
+  try{
+    setErr("");
+    const json = await api("/api/admin/qbank/questions");
+    const items = json.items || [];
+    const tb = document.getElementById("tbody");
+    tb.innerHTML = "";
+
+    if(items.length === 0){
+      document.getElementById("tbl").style.display = "none";
+      document.getElementById("empty").style.display = "block";
+      return;
+    }
+    document.getElementById("tbl").style.display = "table";
+    document.getElementById("empty").style.display = "none";
+
+    items.forEach(q=>{
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td>${q.id}</td>
+        <td>${q.knowledge_point || ""}</td>
+        <td style="text-align:left;">${(q.stem || "").slice(0, 60)}${(q.stem||"").length>60?"...":""}</td>
+        <td>${q.answer || ""}</td>
+        <td><button onclick="delQ(${q.id})">删除</button></td>
+      `;
+      tb.appendChild(tr);
+    });
+  }catch(e){
+    setErr(e.message || "加载题库失败");
+  }
+}
+
+async function delQ(id){
+  try{
+    setErr("");
+    if(!confirm("确定删除这道题吗？")) return;
+    await api(`/api/admin/qbank/questions/${id}`, "DELETE");
+    await loadQs();
+  }catch(e){
+    setErr(e.message || "删除失败");
+  }
+}
+
+loadQs();
+</script>
+{% endblock %}

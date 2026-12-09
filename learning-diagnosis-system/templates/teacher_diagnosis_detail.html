@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+
+{% block title %}诊断详情{% endblock %}
+
+{% block content %}
+<h2>诊断详情</h2>
+
+<div class="muted">
+  诊断ID：<span id="did"></span>　
+  学生：<span id="sname"></span>
+</div>
+
+<div id="err" class="error"></div>
+
+<div class="card">
+  <table id="tbl" style="display:none;">
+    <thead>
+      <tr>
+        <th>知识点</th>
+        <th>得分</th>
+        <th>掌握程度</th>
+      </tr>
+    </thead>
+    <tbody id="tbody"></tbody>
+  </table>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+loadCurrentUser("teacher");
+
+const diagId = {{ diag_id }};
+document.getElementById("did").innerText = diagId;
+
+async function loadDetail(){
+  try{
+    const res = await fetch(`/api/teacher/diagnosis/detail/${diagId}`, {
+      credentials: "include"
+    });
+    const json = await res.json().catch(()=> ({}));
+
+    if(!res.ok){
+      document.getElementById("err").innerText = json.message || json.error || "无法获取诊断详情";
+      return;
+    }
+
+    document.getElementById("sname").innerText = json.student_name || "";
+
+    const data = json.data || [];
+    const tbody = document.getElementById("tbody");
+    tbody.innerHTML = "";
+
+    data.forEach(r => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td>${r.knowledge_point ?? ""}</td>
+        <td>${r.total_score ?? ""}</td>
+        <td>${r.level ?? ""}</td>
+      `;
+      tbody.appendChild(tr);
+    });
+
+    document.getElementById("tbl").style.display = "table";
+  }catch(e){
+    document.getElementById("err").innerText = "请求失败：" + (e.message || "unknown");
+  }
+}
+
+loadDetail();
+</script>
+{% endblock %}

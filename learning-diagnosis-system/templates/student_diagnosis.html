@@ -1,0 +1,385 @@
+{% extends "base.html" %}
+
+{% block title %}学生端 · 学习诊断{% endblock %}
+
+{% block content %}
+<h2>学生端 · 学习诊断</h2>
+<div class="muted">查看最近一次诊断结果，识别薄弱知识点，并可重新生成诊断后前往刷题或查看学习计划。</div>
+
+<div class="card" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between;">
+  <div class="muted" id="meta">正在加载最近一次诊断...</div>
+  <div style="display:flex; gap:8px; flex-wrap:wrap;">
+    <button class="btn" type="button" onclick="regenerateDiagnosis()">重新生成诊断</button>
+    <button class="btn" type="button" onclick="loadLatestDiagnosis()">刷新</button>
+    <a class="btn" href="/student/practice">前往刷题</a>
+    <a class="btn" href="/student/plan">查看学习计划</a>
+  </div>
+</div>
+
+<div id="err" class="error"></div>
+
+<div class="card" style="margin-top:12px;">
+  <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+    <div>
+      <b>薄弱知识点</b>
+      <div class="muted" style="margin-top:4px;">展示最近一次诊断识别出的薄弱知识点、薄弱分数与等级。</div>
+    </div>
+  </div>
+
+  <table style="margin-top:12px; width:100%;">
+    <thead>
+      <tr>
+        <th>知识点</th>
+        <th>薄弱分数</th>
+        <th>等级</th>
+      </tr>
+    </thead>
+    <tbody id="weakPointTable"></tbody>
+  </table>
+  <div id="emptyWeakPoint" class="muted" style="display:none; margin-top:8px;">暂无诊断数据</div>
+</div>
+
+<div class="card" style="margin-top:12px;">
+  <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+    <div>
+      <b>学习建议</b>
+      <div class="muted" style="margin-top:4px;">根据当前诊断结果生成的针对性学习建议。</div>
+    </div>
+  </div>
+  <div id="suggestions" style="margin-top:10px;"></div>
+  <div id="emptySuggestions" class="muted" style="display:none; margin-top:8px;">暂无学习建议</div>
+</div>
+
+<div class="card" style="margin-top:12px;">
+  <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+    <div>
+      <b>Agent 学习决策</b>
+      <div class="muted" style="margin-top:4px;">展示当前候选策略、最终选择，以及上一轮反馈带来的学习更新。</div>
+    </div>
+  </div>
+  <div id="agentBox" style="margin-top:10px;">
+    <div class="muted">暂无决策</div>
+  </div>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+loadCurrentUser("student");
+
+function esc(s){
+  return String(s ?? "")
+    .replaceAll("&","&amp;")
+    .replaceAll("<","&lt;")
+    .replaceAll(">","&gt;");
+}
+
+function renderAgent(payload){
+  const box = document.getElementById("agentBox");
+
+  if(!payload){
+    box.innerHTML = `<div class="muted">暂无决策</div>`;
+    return;
+  }
+
+  // 兼容 POST /diagnosis 返回的完整 agent 结构
+  if(payload.view){
+    const agent = payload;
+    const view = agent.view || {};
+    const status = view.current_status || {};
+    const summary = view.summary || {};
+    const steps = view.steps || [];
+    const candidates = view.candidates || [];
+    const tech = view.tech || {};
+    const learning = view.learning_summary || agent.latest_learning || null;
+    const snapshot = agent.policy_snapshot || {};
+
+    let html = `
+      <div style="line-height:1.8;">
+        <div style="font-weight:700;font-size:16px;margin-bottom:8px;">${esc(summary.decision_title || 'Agent 决策说明')}</div>
+        <div><b>当前状态：</b>${esc(status.risk_text || '')}</div>
+        <div><b>系统建议：</b>${esc(summary.recommended_action || agent.action_text || '')}</div>
+        <div><b>选择原因：</b>${esc(summary.recommended_action_reason || '')}</div>
+        <div><b>策略类型：</b>${esc(summary.strategy_type || agent.mode_text || '')}</div>
+        <div><b>本轮评估：</b>${esc(summary.effect_stage || '')}</div>
+        <div><b>评估说明：</b>${esc(summary.effect_text || '')}</div>
+        <div><b>下一步：</b>${esc(summary.next_step || '')}</div>
+      </div>
+
+      <div style="margin-top:12px;">
+        <b>状态分析</b>
+        <div class="muted" style="margin-top:4px;">平均得分：${Number(status.avg_score || 0).toFixed(2)}，正确率：${Number(status.accuracy || 0).toFixed(2)}，主要薄弱点：${esc(status.weak_points_text || '暂无')}</div>
+      </div>
+    `;
+
+    if(candidates.length){
+      html += `<div style="margin-top:12px;"><b>候选策略评分</b>`;
+      for(const item of candidates){
+        html += `
+          <div style="margin-top:6px;padding:8px 10px;border:1px solid #eee;border-radius:8px;${item.selected ? 'background:#f8fbff;' : ''}">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+              <div>
+                <div><b>${esc(item.name)}</b>${item.selected ? '（当前已选择）' : ''}</div>
+                <div class="muted">策略评分：${Number(item.score || 0).toFixed(2)}（${esc(item.label || '')}）</div>
+              </div>
+              <button class="btn" type="button" onclick="demoCandidateDecision(${Number(item.action_id)})">演示</button>
+            </div>
+            <div class="muted">${esc(item.note || '')}</div>
+          </div>
+        `;
+      }
+      html += `</div>`;
+    }
+
+    if(steps.length){
+      html += `<div style="margin-top:12px;"><b>执行过程</b><ol style="margin:6px 0 0 20px;">`;
+      for(const step of steps){
+        html += `<li style="margin:4px 0;">${esc(step)}</li>`;
+      }
+      html += `</ol></div>`;
+    }
+
+    if(learning){
+      html += `
+        <div style="margin-top:12px;">
+          <b>上一轮学习更新</b>
+          <div class="muted" style="margin-top:4px;">反馈值：${Number(learning.reward || 0).toFixed(4)}，预测前评分：${Number(learning.prediction_before || 0).toFixed(4)}，学习误差：${Number(learning.error || 0).toFixed(4)}</div>
+          <div class="muted">累计更新次数：${esc(learning.update_count || 0)}，平均反馈：${Number(learning.avg_reward || 0).toFixed(4)}</div>
+        </div>
+      `;
+    } else {
+      html += `
+        <div style="margin-top:12px;">
+          <b>上一轮学习更新</b>
+          <div class="muted" style="margin-top:4px;">当前轮次已生成建议，系统将在观察到新的学习结果后再结算反馈并更新参数。</div>
+        </div>
+      `;
+    }
+
+    html += `
+      <details style="margin-top:12px;">
+        <summary style="cursor:pointer;">查看技术细节</summary>
+        <div class="muted" style="margin-top:8px;line-height:1.8;">
+          <div>内部评估值：${Number(tech.raw_reward || 0).toFixed(4)}</div>
+          <div>得分变化：${Number(tech.delta_score || 0).toFixed(4)}</div>
+          <div>正确率变化：${Number(tech.delta_acc || 0).toFixed(4)}</div>
+          <div>策略评分（调整前）：${(tech.scores_before || []).join('，')}</div>
+          <div>策略评分（调整后）：${(tech.scores_after || []).join('，')}</div>
+          <div>当前探索率 epsilon：${Number(snapshot.epsilon || tech.epsilon || 0).toFixed(4)}</div>
+          <div>累计更新次数：${esc(snapshot.update_count || 0)}</div>
+        </div>
+      </details>
+    `;
+
+    box.innerHTML = html;
+    return;
+  }
+
+  // 兼容 GET /diagnosis 返回的 agent_runtime 结构
+  const runtime = payload;
+  const pending = runtime.pending || null;
+  const learning = runtime.latest_learning || null;
+  const policy = runtime.policy_snapshot || {};
+
+  let html = `<div style="line-height:1.8;">`;
+
+  if(pending){
+    html += `
+      <div style="font-weight:700;font-size:16px;margin-bottom:8px;">当前待观察建议</div>
+      <div><b>当前建议：</b>${esc(pending.action_text || '')}</div>
+      <div><b>决策编号：</b>${esc(pending.decision_id || '')}</div>
+      <div><b>状态：</b>已生成建议，等待新的学习结果进行反馈结算</div>
+    `;
+    if((pending.candidates || []).length){
+      html += `<div style="margin-top:12px;"><b>候选策略评分</b>`;
+      for(const item of pending.candidates){
+        html += `
+          <div style="margin-top:6px;padding:8px 10px;border:1px solid #eee;border-radius:8px;${item.selected ? 'background:#f8fbff;' : ''}">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+              <div>
+                <div><b>${esc(item.name)}</b>${item.selected ? '（当前已选择）' : ''}</div>
+                <div class="muted">策略评分：${Number(item.score || 0).toFixed(2)}</div>
+              </div>
+              <button class="btn" type="button" onclick="demoCandidateDecision(${Number(item.action_id)})">演示</button>
+            </div>
+          </div>
+        `;
+      }
+      html += `</div>`;
+    }
+  } else {
+    html += `<div class="muted">当前没有待结算的 Agent 建议。</div>`;
+  }
+
+  if(learning){
+    html += `
+      <div style="margin-top:12px;">
+        <b>最近一次学习更新</b>
+        <div>执行动作：${esc(learning.action_text || '')}</div>
+        <div>反馈值：${Number(learning.reward || 0).toFixed(4)}</div>
+        <div>预测前评分：${Number(learning.prediction_before || 0).toFixed(4)}</div>
+        <div>学习误差：${Number(learning.error || 0).toFixed(4)}</div>
+        <div class="muted">累计更新次数：${esc(learning.update_count || 0)}，平均反馈：${Number(learning.avg_reward || 0).toFixed(4)}</div>
+      </div>
+      <details style="margin-top:8px;">
+        <summary style="cursor:pointer;">查看参数更新前后</summary>
+        <div class="muted" style="margin-top:8px;line-height:1.8;">
+          <div>更新前：${(learning.weights_before || []).join('，')}</div>
+          <div>更新后：${(learning.weights_after || []).join('，')}</div>
+        </div>
+      </details>
+    `;
+  }
+
+  html += `
+    <div style="margin-top:12px;">
+      <b>当前策略快照</b>
+      <div class="muted">探索率 epsilon：${Number(policy.epsilon || 0).toFixed(4)}，学习率 lr：${Number(policy.lr || 0).toFixed(4)}，累计更新：${esc(policy.update_count || 0)}，平均反馈：${Number(policy.avg_reward || 0).toFixed(4)}</div>
+    </div>
+  `;
+
+  html += `</div>`;
+  box.innerHTML = html;
+}
+
+function renderWeakPoints(data){
+  const tbody = document.getElementById("weakPointTable");
+  const empty = document.getElementById("emptyWeakPoint");
+  tbody.innerHTML = "";
+
+  if(!data || data.length === 0){
+    empty.style.display = "block";
+    return;
+  }
+
+  empty.style.display = "none";
+
+  for(const item of data){
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td>${esc(item.knowledge_point || "")}</td>
+      <td>${esc(Number(item.total_score || 0).toFixed(4))}</td>
+      <td>${esc(item.level || "")}</td>
+    `;
+    tbody.appendChild(tr);
+  }
+}
+
+function renderSuggestions(data){
+  const box = document.getElementById("suggestions");
+  const empty = document.getElementById("emptySuggestions");
+  box.innerHTML = "";
+
+  if(!data || data.length === 0){
+    empty.style.display = "block";
+    return;
+  }
+
+  empty.style.display = "none";
+
+  const weakList = data.slice(0, 3).map(x => x.knowledge_point);
+  const ul = document.createElement("ul");
+
+  for(const kp of weakList){
+    const li = document.createElement("li");
+    li.innerText = `建议优先复习：${kp}`;
+    ul.appendChild(li);
+  }
+
+  box.appendChild(ul);
+}
+
+async function loadLatestDiagnosis(){
+  document.getElementById("err").innerText = "";
+  try{
+    const res = await fetch("/api/student/diagnosis", {
+      method: "GET",
+      credentials: "include"
+    });
+    const json = await res.json().catch(()=> ({}));
+
+    if(!res.ok){
+      document.getElementById("err").innerText = json.message || json.error || "加载失败";
+      return;
+    }
+
+    const data = json.data || [];
+    renderWeakPoints(data);
+    renderSuggestions(data);
+    renderAgent(json.agent_runtime || null);
+
+    if(json.diagnosis_id){
+      document.getElementById("meta").innerText =
+  `诊断ID：${json.diagnosis_id}　学生ID：${json.student_id || ""}　生成时间：${json.created_at || ""}`;
+    }else{
+      document.getElementById("meta").innerText = "暂无诊断记录";
+      renderAgent(json.agent_runtime || null);
+    }
+  }catch(e){
+    document.getElementById("err").innerText = e.message || "加载失败";
+  }
+}
+
+
+async function demoCandidateDecision(actionId){
+  document.getElementById("err").innerText = "";
+  try{
+    const res = await fetch("/api/student/decision/demo", {
+      method: "POST",
+      headers: {"Content-Type":"application/json"},
+      credentials: "include",
+      body: JSON.stringify({ action: Number(actionId) })
+    });
+    const json = await res.json().catch(()=> ({}));
+
+    if(!res.ok){
+      document.getElementById("err").innerText = json.message || json.error || "演示失败";
+      return;
+    }
+
+    const diagnosis = json.diagnosis || {};
+    const data = diagnosis.data || [];
+    renderWeakPoints(data);
+    renderSuggestions(data);
+    renderAgent(json.agent || null);
+
+    if(diagnosis.diagnosis_id){
+      document.getElementById("meta").innerText =
+  `诊断ID：${diagnosis.diagnosis_id}　学生ID：${diagnosis.student_id || ""}　生成时间：${diagnosis.created_at || diagnosis.computed_at || ""}`;
+    }
+  }catch(e){
+    document.getElementById("err").innerText = e.message || "演示失败";
+  }
+}
+
+async function regenerateDiagnosis(){
+  document.getElementById("err").innerText = "";
+  try{
+    const res = await fetch("/api/student/diagnosis", {
+      method: "POST",
+      credentials: "include"
+    });
+    const json = await res.json().catch(()=> ({}));
+
+    if(!res.ok){
+      document.getElementById("err").innerText = json.message || json.error || "重新生成失败";
+      return;
+    }
+
+    const diagnosis = json.diagnosis || {};
+    const data = diagnosis.data || [];
+
+    renderWeakPoints(data);
+    renderSuggestions(data);
+    renderAgent(json.agent || null);
+
+   document.getElementById("meta").innerText =
+  `诊断ID：${diagnosis.diagnosis_id || ""}　学生ID：${diagnosis.student_id || ""}　生成时间：${diagnosis.created_at || diagnosis.computed_at || ""}`;
+  }catch(e){
+    document.getElementById("err").innerText = e.message || "重新生成失败";
+  }
+}
+
+loadLatestDiagnosis();
+</script>
+{% endblock %}

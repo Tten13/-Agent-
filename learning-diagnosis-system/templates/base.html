@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>{% block title %}教学诊断系统{% endblock %}</title>
+  <style>
+    :root{
+      --bg:#f6f7f9;
+      --card:#ffffff;
+      --text:#1f2937;
+      --muted:#6b7280;
+      --line:#e5e7eb;
+      --brand:#2c3e50;
+      --danger:#b30000;
+
+      /* ✅ 新增：按钮主题色（统一用它） */
+      --primary:#2563eb;
+      --primary_hover:#1d4ed8;
+      --btn_bg:#ffffff;
+      --btn_hover:#fafafa;
+    }
+
+    *{ box-sizing: border-box; }
+    body{
+      margin:0;
+      font-family: Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+
+    .topbar{
+      display:flex;
+      justify-content:space-between;
+      align-items:center;
+      padding: 12px 18px;
+      background: var(--brand);
+      color:#fff;
+    }
+    .topbar .left{
+      font-weight:700;
+      font-size: 15px;
+    }
+    .topbar .center{
+      font-size: 13px;
+      opacity: .95;
+    }
+    .topbar .right button{
+      padding: 6px 12px;
+      border: 1px solid rgba(255,255,255,.35);
+      background: transparent;
+      color:#fff;
+      border-radius: 6px;
+      cursor:pointer;
+    }
+    .topbar .right button:hover{
+      background: rgba(255,255,255,.12);
+    }
+
+    .container{
+      padding: 26px 34px;
+      max-width: 1100px;
+      margin: 0 auto;
+    }
+    .card{
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 16px 18px;
+      margin-top: 14px;
+    }
+
+    h2{ margin: 0 0 12px 0; font-size: 20px; }
+    h3{ margin: 18px 0 10px 0; font-size: 16px; }
+    .muted{ color: var(--muted); font-size: 13px; }
+    .error{ color: var(--danger); margin-top: 10px; white-space: pre-wrap; }
+
+    /* 你原来的 button 全局样式保留 */
+    button{
+      padding: 7px 12px;
+      border: 1px solid var(--line);
+      background: #fff;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    button:hover{ background:#fafafa; }
+
+    /* ✅ 新增：全站统一按钮类（a 和 button 都可用） */
+    .btn{
+      appearance: none;
+      -webkit-appearance: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+
+      padding: 7px 12px;
+      border: 1px solid var(--line);
+      background: var(--btn_bg);
+      border-radius: 8px;
+
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: 600;
+      line-height: 1;
+      color: var(--text);
+
+      text-decoration: none; /* ✅ 关键：让 a 不再显示下划线 */
+      user-select: none;
+      white-space: nowrap;
+    }
+    .btn:hover{ background: var(--btn_hover); text-decoration:none; }
+    .btn:active{ transform: translateY(1px); }
+
+    .btn-primary{
+      background: var(--primary);
+      border-color: rgba(37,99,235,.35);
+      color: #fff;
+    }
+    .btn-primary:hover{ background: var(--primary_hover); }
+
+    .btn-danger{
+      background: var(--danger);
+      border-color: rgba(179,0,0,.35);
+      color:#fff;
+    }
+    .btn-danger:hover{ filter: brightness(0.95); }
+
+    .btn-ghost{
+      background: transparent;
+      border-color: var(--line);
+      color: var(--text);
+    }
+    .btn-ghost:hover{ background: rgba(0,0,0,.03); }
+
+    /* ✅ 让 <a> 默认依旧是链接风格，但如果加了 .btn 就按按钮风格 */
+    a{ color:#2563eb; text-decoration:none; }
+    a:hover{ text-decoration: underline; }
+    a.btn{ color: var(--text); }                 /* 覆盖普通 a 的蓝色 */
+    a.btn:hover{ text-decoration:none; }
+    a.btn-primary{ color:#fff; }                 /* primary 的 a 文字白色 */
+    a.btn-danger{ color:#fff; }
+
+    table{
+      width:100%;
+      border-collapse: collapse;
+      margin-top: 12px;
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    th, td{
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--line);
+      text-align: center;
+      font-size: 14px;
+    }
+    th{
+      background: #f3f4f6;
+      font-weight: 700;
+    }
+    tr:last-child td{ border-bottom: none; }
+
+    {% block css %}{% endblock %}
+  </style>
+  {% block head %}{% endblock %}
+</head>
+<body>
+
+<div class="topbar">
+  <div class="left">教学诊断与个性化辅导系统</div>
+  <div class="center" id="userInfo">加载中...</div>
+  <div class="right">
+    <button id="logoutBtn" onclick="logout()">退出登录</button>
+  </div>
+</div>
+
+<div class="container">
+  {% block content %}{% endblock %}
+</div>
+
+<script>
+async function logout() {
+  await fetch("/api/auth/logout", {
+    method: "POST",
+    credentials: "include"
+  });
+  window.location.href = "/login";
+}
+
+async function loadCurrentUser(expectedRole=null) {
+  try{
+    const res = await fetch("/api/auth/current", { credentials: "include" });
+    const json = await res.json();
+
+    if (!json.logged_in) {
+      document.getElementById("userInfo").innerText = "未登录";
+      document.getElementById("logoutBtn").style.display = "none";
+      return;
+    }
+
+    const user = json.user;
+    document.getElementById("userInfo").innerText =
+      `当前登录：${user.role}（ID=${user.ref_id}）`;
+    document.getElementById("logoutBtn").style.display = "inline-block";
+
+    if (expectedRole && user.role !== expectedRole) {
+      window.location.href = "/home";
+    }
+  }catch(e){
+    document.getElementById("userInfo").innerText = "状态获取失败";
+    document.getElementById("logoutBtn").style.display = "none";
+  }
+}
+
+/**
+ * ✅ 关键修复：base 自己加载一次
+ * 这样就不会出现“页面忘记调用 loadCurrentUser 导致一直加载中”
+ */
+loadCurrentUser(null);
+</script>
+
+{% block script %}{% endblock %}
+
+</body>
+</html>

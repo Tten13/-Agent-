@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+
+{% block title %}Agent权重管理{% endblock %}
+
+{% block content %}
+<h2>Agent 权重管理</h2>
+<div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+  <button onclick="location.href='/admin'">返回管理员首页</button>
+</div>
+<div class="muted">
+  这里可以手动调整“薄弱点计算”的权重（A），同时系统也会在学生反馈后自动微调（B）。
+  手动保存会写入权重历史，便于论文/答辩展示“可追溯”。
+</div>
+
+<div class="card" style="margin-top:12px;">
+  <h3>当前权重</h3>
+  <div id="status" class="muted">加载中...</div>
+
+  <div style="margin-top:10px; display:grid; grid-template-columns: 180px 1fr; gap:10px; align-items:center; max-width:600px;">
+    <label>错误率 w_wrong_rate</label>
+    <input id="w_wrong_rate" type="number" step="0.01" min="0" max="1">
+
+    <label>新近性 w_recency</label>
+    <input id="w_recency" type="number" step="0.01" min="0" max="1">
+
+    <label>连续错 w_streak</label>
+    <input id="w_streak" type="number" step="0.01" min="0" max="1">
+
+    <label>重要性 w_impact</label>
+    <input id="w_impact" type="number" step="0.01" min="0" max="1">
+
+    <label>学习率 lr（自动微调用）</label>
+    <input id="lr" type="number" step="0.01" min="0" max="1">
+  </div>
+
+  <div style="margin-top:12px; display:flex; gap:10px; flex-wrap:wrap;">
+    <button onclick="saveWeights()">保存（手动配置）</button>
+    <button onclick="loadWeights()">刷新</button>
+  </div>
+
+  <div id="err" class="error" style="margin-top:10px;"></div>
+</div>
+
+<div class="card" style="margin-top:12px;">
+  <h3>说明</h3>
+  <ul>
+    <li>手动保存：立即生效（A），并写入 <code>agent_weak_weight_history</code> 作为“策略变更证据”。</li>
+    <li>自动微调：学生对推送进行“有用/无用”反馈后触发（B），使用学习率 <code>lr</code> 做小步更新。</li>
+    <li>建议：权重之和不必手动凑 1，系统会自动归一化。</li>
+  </ul>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+loadCurrentUser("admin");
+
+function num(id){
+  const v = parseFloat(document.getElementById(id).value);
+  return isNaN(v) ? 0 : v;
+}
+
+async function loadWeights(){
+  document.getElementById("err").innerText = "";
+  document.getElementById("status").innerText = "加载中...";
+  const res = await fetch("/api/admin/agent/weights", {credentials:"include"});
+  const json = await res.json().catch(()=>({}));
+  if(!res.ok){
+    document.getElementById("status").innerText = "";
+    document.getElementById("err").innerText = json.message || json.error || "加载失败";
+    return;
+  }
+  const w = json.weights || {};
+  document.getElementById("w_wrong_rate").value = (w.w_wrong_rate ?? 0).toFixed(2);
+  document.getElementById("w_recency").value    = (w.w_recency ?? 0).toFixed(2);
+  document.getElementById("w_streak").value     = (w.w_streak ?? 0).toFixed(2);
+  document.getElementById("w_impact").value     = (w.w_impact ?? 0).toFixed(2);
+  document.getElementById("lr").value           = (w.lr ?? 0.05).toFixed(2);
+  document.getElementById("status").innerText = "已加载（更新时间：" + (json.updated_at || "未知") + "）";
+}
+
+async function saveWeights(){
+  document.getElementById("err").innerText = "";
+  const payload = {
+    w_wrong_rate: num("w_wrong_rate"),
+    w_recency: num("w_recency"),
+    w_streak: num("w_streak"),
+    w_impact: num("w_impact"),
+    lr: num("lr")
+  };
+  const res = await fetch("/api/admin/agent/weights", {
+    method:"POST",
+    headers: {"Content-Type":"application/json"},
+    credentials:"include",
+    body: JSON.stringify(payload)
+  });
+  const json = await res.json().catch(()=>({}));
+  if(!res.ok){
+    document.getElementById("err").innerText = json.message || json.error || "保存失败";
+    return;
+  }
+  await loadWeights();
+}
+
+loadWeights();
+</script>
+{% endblock %}

@@ -1,0 +1,146 @@
+{% extends "base.html" %}
+
+{% block title %}管理员页面{% endblock %}
+
+{% block content %}
+<h2>管理员端 · Agent 运行看板</h2>
+<div class="muted">查看系统近期的决策、在线学习更新与当前策略参数。</div>
+
+<div id="err" class="error"></div>
+
+<div class="card" style="margin-top:12px;">
+  <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+    <div>
+      <b>Agent 运行概况</b>
+      <div class="muted" style="margin-top:4px;">展示近期决策、在线学习更新、各动作平均效果和参数快照。</div>
+    </div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <button class="btn" type="button" onclick="loadOverview()">刷新看板</button>
+      <a class="btn" href="/admin/agent_weights">Agent权重管理</a>
+    </div>
+  </div>
+  <div id="overviewBox" style="margin-top:12px;"></div>
+</div>
+
+<div class="card" style="margin-top:12px;">
+  <h3>功能入口</h3>
+  <div class="muted">请选择要进入的管理模块：</div>
+  <div style="margin-top:12px; display:flex; gap:10px; flex-wrap:wrap;">
+    <button onclick="location.href='/admin/students'">学生管理</button>
+    <button onclick="location.href='/admin/teachers'">教师管理</button>
+    <button onclick="location.href='/admin/assign'">师生分配</button>
+    <button onclick="location.href='/admin/qbank'">题库管理</button>
+    <button onclick="location.href='/admin/agent_weights'">Agent权重管理</button>
+    <button onclick="location.href='/admin/privacy'">隐私与合规</button>
+    <button onclick="location.href='/admin/weekly_report'">周报与统计</button>
+  </div>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+loadCurrentUser("admin");
+
+function esc(s){
+  return String(s ?? "")
+    .replaceAll("&","&amp;")
+    .replaceAll("<","&lt;")
+    .replaceAll(">","&gt;");
+}
+
+function safeArray(v){
+  return Array.isArray(v) ? v : [];
+}
+
+function renderOverview(data){
+  const box = document.getElementById('overviewBox');
+  const hot = safeArray(data.hot_knowledge_points);
+  const changes = safeArray(data.strategy_changes);
+  const effects = safeArray(data.effect_overview);
+  const updates = safeArray(data.recent_updates);
+  const weights = data.current_weights || {};
+  const learning = data.learning_summary || {};
+
+  const weightHtml = Object.keys(weights).length
+    ? Object.entries(weights).map(([k,v]) => `<div style="padding:4px 0; border-bottom:1px solid #eee;"><b>${esc(k)}</b>：${esc(v)}</div>`).join('')
+    : '<div class="muted">暂无参数快照</div>';
+
+  const updateHtml = updates.length
+    ? updates.map(it => `
+        <div style="padding:8px 0; border-bottom:1px solid #eee; line-height:1.7;">
+          <div><b>学生${esc(it.student_id)}</b> · ${esc(it.action)}</div>
+          <div class="muted">decision_id: ${esc(it.decision_id || '-')}</div>
+          <div>reward：${esc(it.reward)}，error：${esc(it.error)}，累计更新：${esc(it.update_count)}</div><div class="muted">时间：${esc(it.created_at || '-')}</div>
+        </div>
+      `).join('')
+    : '<div class="muted">暂无最近学习更新</div>';
+
+  box.innerHTML = `
+    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:12px;">
+      <div class="card" style="margin:0; background:#fafafa;"><div class="muted">今日决策事件</div><div style="font-size:28px; font-weight:700; margin-top:6px;">${esc(data.decisions_today ?? 0)}</div></div>
+      <div class="card" style="margin:0; background:#fafafa;"><div class="muted">待结算决策</div><div style="font-size:28px; font-weight:700; margin-top:6px;">${esc(data.pending_events ?? 0)}</div></div>
+      <div class="card" style="margin:0; background:#fafafa;"><div class="muted">最近学习更新</div><div style="font-size:28px; font-weight:700; margin-top:6px;">${esc(data.handled_last7 ?? 0)}</div></div>
+      <div class="card" style="margin:0; background:#fafafa;"><div class="muted">涉及学生数</div><div style="font-size:28px; font-weight:700; margin-top:6px;">${esc(data.focus_students_last7 ?? 0)}</div></div>
+    </div>
+
+    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-top:12px;">
+      <div class="card" style="margin:0;">
+        <b>学习概览</b>
+        <div style="margin-top:8px; line-height:1.8;">
+          <div>累计更新次数：${esc(learning.update_count ?? 0)}</div>
+          <div>平均 reward：${esc(learning.avg_reward ?? 0)}</div>
+          <div>平均 error：${esc(learning.avg_error ?? 0)}</div>
+          <div>正向反馈占比：${esc(learning.positive_ratio ?? 0)}</div>
+          <div>当前 epsilon：${esc(learning.epsilon ?? 0)}</div>
+        </div>
+      </div>
+      <div class="card" style="margin:0;">
+        <b>当前参数快照</b>
+        <div style="margin-top:8px; line-height:1.8;">${weightHtml}</div>
+      </div>
+    </div>
+
+    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-top:12px;">
+      <div class="card" style="margin:0;">
+        <b>各动作平均效果</b>
+        <div style="margin-top:8px; line-height:1.8;">
+          ${effects.length ? effects.map(it => `<div style="padding:6px 0; border-bottom:1px solid #eee;">${esc(it.action || '策略')}：${esc(it.value || '暂无')}（avg_reward=${esc(it.avg_reward ?? 0)}, 次数=${esc(it.count ?? 0)}）</div>`).join('') : '<div class="muted">暂无效果概览</div>'}
+        </div>
+      </div>
+      <div class="card" style="margin:0;">
+        <b>最近学习更新</b>
+        <div style="margin-top:8px; line-height:1.8;">${updateHtml}</div>
+      </div>
+    </div>
+
+    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-top:12px;">
+      <div class="card" style="margin:0;">
+        <b>热点状态</b>
+        <div style="margin-top:8px; line-height:1.8;">
+          ${hot.length ? hot.map(it => `<div style="padding:6px 0; border-bottom:1px solid #eee;">${esc(it.knowledge_point || '未知')} · ${esc(it.count || 0)}次</div>`).join('') : '<div class="muted">暂无热点状态</div>'}
+        </div>
+      </div>
+      <div class="card" style="margin:0;">
+        <b>最近策略变化说明</b>
+        <div style="margin-top:8px; line-height:1.8;">
+          ${changes.length ? changes.map(it => `<div style="padding:6px 0; border-bottom:1px solid #eee;">${esc(it)}</div>`).join('') : '<div class="muted">暂无策略变化说明</div>'}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+async function loadOverview(){
+  document.getElementById('err').innerText = '';
+  const res = await fetch('/api/admin/agent/overview', {credentials:'include'});
+  const json = await res.json().catch(()=>({}));
+  if(!res.ok){
+    document.getElementById('err').innerText = json.message || json.error || '加载Agent运行看板失败';
+    return;
+  }
+  renderOverview(json);
+}
+
+loadOverview();
+</script>
+{% endblock %}

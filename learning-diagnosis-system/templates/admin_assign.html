@@ -1,0 +1,242 @@
+{% extends "base.html" %}
+
+{% block title %}师生分配{% endblock %}
+
+{% block content %}
+<h2>师生分配</h2>
+
+<div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+  <div class="muted">选择教师后，可查看已分配学生并进行分配/移除。</div>
+  <button onclick="location.href='/admin'">返回管理员首页</button>
+</div>
+
+<div id="err" class="error"></div>
+
+<div class="card">
+  <h3>选择教师</h3>
+  <select id="teacherSelect" onchange="onTeacherChange()"
+          style="min-width:340px; padding:8px; border:1px solid var(--line); border-radius:8px;"></select>
+</div>
+
+<div class="card">
+  <h3>该教师已分配学生</h3>
+  <table id="assignedTbl" style="display:none;">
+    <thead>
+      <tr>
+        <th>ID</th>
+        <th>姓名</th>
+        <th>账号</th>
+        <th>操作</th>
+      </tr>
+    </thead>
+    <tbody id="assignedBody"></tbody>
+  </table>
+  <div id="assignedEmpty" class="muted" style="display:none;">暂无分配学生</div>
+</div>
+
+<div class="card">
+  <h3>全部学生（分配给当前教师）</h3>
+  <div class="muted">提示：先选择教师，再点击“分配”。</div>
+  <table id="allTbl" style="display:none;">
+    <thead>
+      <tr>
+        <th>ID</th>
+        <th>姓名</th>
+        <th>账号</th>
+        <th>操作</th>
+      </tr>
+    </thead>
+    <tbody id="allBody"></tbody>
+  </table>
+  <div id="allEmpty" class="muted" style="display:none;">暂无学生</div>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+loadCurrentUser("admin");
+
+function setErr(msg){ document.getElementById("err").innerText = msg || ""; }
+
+async function api(url, method="GET", body=null){
+  const res = await fetch(url, {
+    method,
+    headers: body ? {"Content-Type":"application/json"} : undefined,
+    credentials:"include",
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const json = await res.json().catch(()=> ({}));
+  if(!res.ok){
+    const detail = json.detail ? ("\n\n" + json.detail) : "";
+    throw new Error((json.message || json.error || ("请求失败："+res.status)) + detail);
+  }
+  return json;
+}
+
+function normalizeTeacher(t){
+  return {
+    id: t.id ?? t.teacher_id ?? t.tid,
+    name: t.name ?? t.teacher_name ?? "",
+    account: t.account ?? t.teacher_account ?? t.username ?? ""
+  };
+}
+
+function normalizeStudent(s){
+  return {
+    id: s.id ?? s.student_id ?? s.sid,
+    name: s.name ?? s.student_name ?? "",
+    account: s.account ?? s.student_account ?? s.username ?? ""
+  };
+}
+
+let allStudents = [];
+let assignedIds = new Set();
+
+async function loadTeachers(){
+  const json = await api("/api/admin/assign/teachers");
+  const list = (json.teachers || []).map(normalizeTeacher);
+
+  const sel = document.getElementById("teacherSelect");
+  sel.innerHTML = "";
+
+  const ph = document.createElement("option");
+  ph.value = "";
+  ph.textContent = "请选择教师";
+  sel.appendChild(ph);
+
+  if(list.length === 0){
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = "暂无教师（请先创建教师账号）";
+    sel.appendChild(opt);
+    return;
+  }
+
+  list.forEach(t=>{
+    const opt = document.createElement("option");
+    opt.value = String(t.id);
+    opt.textContent = `${t.name}（ID=${t.id}，账号=${t.account}）`;
+    sel.appendChild(opt);
+  });
+}
+
+async function loadAllStudents(){
+  const json = await api("/api/admin/assign/students");
+  allStudents = (json.students || []).map(normalizeStudent);
+
+  if(allStudents.length === 0){
+    document.getElementById("allTbl").style.display="none";
+    document.getElementById("allEmpty").style.display="block";
+  }else{
+    document.getElementById("allEmpty").style.display="none";
+    document.getElementById("allTbl").style.display="table";
+  }
+  renderAllStudents();
+}
+
+function renderAllStudents(){
+  const teacherId = document.getElementById("teacherSelect").value;
+  const tbody = document.getElementById("allBody");
+  tbody.innerHTML = "";
+
+  allStudents.forEach(s=>{
+    const isAssigned = assignedIds.has(Number(s.id));
+    const disabled = (!teacherId || isAssigned) ? "disabled" : "";
+    const label = isAssigned ? "已分配" : "分配";
+
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td>${s.id ?? ""}</td>
+      <td>${s.name}</td>
+      <td>${s.account}</td>
+      <td><button ${disabled} onclick="assign(${s.id})">${label}</button></td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+async function loadAssigned(teacherId){
+  const json = await api(`/api/admin/assign/list/${teacherId}`);
+  const list = (json.students || []).map(normalizeStudent);
+
+  assignedIds = new Set(list.map(x=>Number(x.id)));
+
+  const tbody = document.getElementById("assignedBody");
+  tbody.innerHTML = "";
+
+  if(list.length === 0){
+    document.getElementById("assignedTbl").style.display="none";
+    document.getElementById("assignedEmpty").style.display="block";
+  }else{
+    document.getElementById("assignedEmpty").style.display="none";
+    document.getElementById("assignedTbl").style.display="table";
+  }
+
+  list.forEach(s=>{
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td>${s.id ?? ""}</td>
+      <td>${s.name}</td>
+      <td>${s.account}</td>
+      <td><button onclick="unassign(${teacherId}, ${s.id})">移除</button></td>
+    `;
+    tbody.appendChild(tr);
+  });
+
+  renderAllStudents();
+}
+
+async function onTeacherChange(){
+  try{
+    setErr("");
+    const teacherId = document.getElementById("teacherSelect").value;
+    if(!teacherId){
+      assignedIds = new Set();
+      document.getElementById("assignedTbl").style.display="none";
+      document.getElementById("assignedEmpty").style.display="none";
+      renderAllStudents();
+      return;
+    }
+    await loadAssigned(Number(teacherId));
+  }catch(e){
+    setErr(e.message || "加载失败");
+  }
+}
+
+async function assign(studentId){
+  try{
+    setErr("");
+    const teacherId = Number(document.getElementById("teacherSelect").value);
+    if(!teacherId) throw new Error("请先选择教师");
+
+    await api("/api/admin/assign", "POST", { teacher_id: teacherId, student_id: Number(studentId) });
+    await loadAssigned(teacherId);
+  }catch(e){
+    setErr(e.message || "分配失败");
+  }
+}
+
+async function unassign(teacherId, studentId){
+  try{
+    setErr("");
+    if(!confirm("确定移除分配关系吗？")) return;
+
+    await api("/api/admin/assign", "DELETE", { teacher_id: Number(teacherId), student_id: Number(studentId) });
+    await loadAssigned(Number(teacherId));
+  }catch(e){
+    setErr(e.message || "移除失败");
+  }
+}
+
+(async function init(){
+  try{
+    setErr("");
+    await loadTeachers();
+    await loadAllStudents();
+    await onTeacherChange();
+  }catch(e){
+    setErr(e.message || "初始化失败");
+  }
+})();
+</script>
+{% endblock %}

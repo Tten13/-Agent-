@@ -1,0 +1,227 @@
+{% extends "base.html" %}
+
+{% block title %}隐私与合规{% endblock %}
+
+{% block content %}
+<div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+  <button onclick="location.href='/admin'">返回管理员首页</button>
+</div>
+
+<div class="card">
+  <h3>敏感字段加密状态（B：学生 + 教师）</h3>
+  <div class="muted">
+    系统会自动登记 <code>student</code>/<code>teacher</code> 的 <code>name</code> + <code>account</code> 作为敏感字段。<br/>
+    <code>sample_encrypted</code> 通过抽样判断该字段是否已存为 <code>enc:...</code> 形式的密文。
+  </div>
+
+  <div style="margin-top:12px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+    <button onclick="loadStatus()">刷新加密状态</button>
+    <div class="muted" id="statusHint"></div>
+  </div>
+
+  <div style="margin-top:12px; overflow:auto;">
+    <table class="table" style="min-width:720px;">
+      <thead>
+        <tr>
+          <th>对象类型</th>
+          <th>表</th>
+          <th>字段</th>
+          <th>启用</th>
+          <th>抽样已加密</th>
+        </tr>
+      </thead>
+      <tbody id="statusTable"></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card" style="margin-top:12px;">
+  <h3>每月隐私合规报告</h3>
+  <div class="muted">建议：先让管理员/教师访问几次学生/教师列表/详情（产生审计日志），再生成报告。</div>
+
+  <div style="margin-top:10px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+    <div>
+      <div class="muted">month（YYYY-MM）</div>
+      <input id="month" value="" placeholder="2026-02"/>
+    </div>
+    <button onclick="genReport()">生成报告</button>
+    <button onclick="getReport()">查看报告</button>
+    <div class="muted" id="reportHint"></div>
+  </div>
+
+  <!-- 可读摘要 -->
+  <div id="reportReadable" style="margin-top:14px; display:none;">
+    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+      <div class="card" style="padding:10px; min-width:180px;">
+        <div class="muted">本月总访问</div>
+        <div style="font-size:22px; font-weight:700;" id="k_total">-</div>
+      </div>
+      <div class="card" style="padding:10px; min-width:180px;">
+        <div class="muted">本月拒绝</div>
+        <div style="font-size:22px; font-weight:700;" id="k_denied">-</div>
+      </div>
+      <div class="card" style="padding:10px; min-width:220px;">
+        <div class="muted">Top 访问字段（前3）</div>
+        <div id="k_top3" style="margin-top:6px;"></div>
+      </div>
+      <div class="card" style="padding:10px; min-width:220px;">
+        <div class="muted">已登记敏感字段（启用）</div>
+        <div id="k_reg" style="margin-top:6px;"></div>
+      </div>
+    </div>
+
+    <div style="margin-top:12px; overflow:auto;">
+      <h4 style="margin:8px 0;">按角色统计</h4>
+      <table class="table" style="min-width:520px;">
+        <thead>
+          <tr><th>角色</th><th>访问次数</th><th>拒绝次数</th></tr>
+        </thead>
+        <tbody id="roleTable"></tbody>
+      </table>
+    </div>
+
+    <div style="margin-top:12px; overflow:auto;">
+      <h4 style="margin:8px 0;">Top 访问字段（前 20）</h4>
+      <table class="table" style="min-width:720px;">
+        <thead>
+          <tr><th>对象类型</th><th>字段</th><th>次数</th></tr>
+        </thead>
+        <tbody id="fieldTable"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <details style="margin-top:12px;">
+    <summary>查看原始 JSON（可追溯数据）</summary>
+    <pre id="report" style="white-space:pre-wrap; background:#111; color:#eee; padding:10px; border-radius:8px; overflow:auto; max-height:420px;">（尚未加载）</pre>
+  </details>
+</div>
+
+<script>
+function _fmtPct(x){
+  try{ return (Number(x)*100).toFixed(1) + '%'; }catch(e){ return '-'; }
+}
+function _esc(s){
+  return String(s ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+}
+function _setMonthDefault(){
+  const el = document.getElementById('month');
+  if(el.value) return;
+  const now = new Date();
+  const m = String(now.getMonth()+1).padStart(2,'0');
+  el.value = `${now.getFullYear()}-${m}`;
+}
+
+async function loadStatus(){
+  const hint = document.getElementById('statusHint');
+  const tbody = document.getElementById('statusTable');
+  hint.textContent = 'loading...';
+  tbody.innerHTML = '';
+  try{
+    const r = await fetch('/api/admin/privacy/status');
+    const j = await r.json();
+    if(!r.ok) throw new Error(j?.message || '请求失败');
+    const items = j.items || [];
+    for(const it of items){
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td>${_esc(it.object_type)}</td>
+        <td>${_esc(it.table_name)}</td>
+        <td>${_esc(it.column_name)}</td>
+        <td>${it.enabled ? '是' : '否'}</td>
+        <td>${it.sample_encrypted ? '是' : '否'}</td>
+      `;
+      tbody.appendChild(tr);
+    }
+    hint.textContent = `已加载 ${items.length} 条`;
+  }catch(e){
+    hint.textContent = 'error: ' + e;
+  }
+}
+
+function _renderReportReadable(report){
+  const readable = document.getElementById('reportReadable');
+  const overall = report?.report?.overall || report?.overall || {};
+  const byRole = report?.report?.audit_by_role || report?.audit_by_role || [];
+  const topFields = report?.report?.top_access_fields || report?.top_access_fields || [];
+  const reg = report?.report?.registered_sensitive_fields || report?.registered_sensitive_fields || [];
+
+  document.getElementById('k_total').textContent = overall.total ?? 0;
+  document.getElementById('k_denied').textContent = overall.denied ?? 0;
+
+  // top3 fields
+  const top3 = topFields.slice(0,3).map(x => `${x.object_type}.${x.fields} (${x.cnt})`);
+  document.getElementById('k_top3').innerHTML = top3.length ? `<div>${top3.map(_esc).join('<br/>')}</div>` : '<span class="muted">无</span>';
+
+  // registry count
+  document.getElementById('k_reg').innerHTML = reg.length ? `<div>${_esc(String(reg.length))} 项</div>` : '<span class="muted">无</span>';
+
+  // role table
+  const roleT = document.getElementById('roleTable');
+  roleT.innerHTML = '';
+  for(const r of byRole){
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${_esc(r.actor_role)}</td><td>${r.total ?? 0}</td><td>${r.denied ?? 0}</td>`;
+    roleT.appendChild(tr);
+  }
+  if(!byRole.length){
+    roleT.innerHTML = `<tr><td colspan="3" class="muted">暂无数据（先产生访问审计日志再生成报告）</td></tr>`;
+  }
+
+  // top fields table
+  const fieldT = document.getElementById('fieldTable');
+  fieldT.innerHTML = '';
+  for(const f of topFields.slice(0,20)){
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${_esc(f.object_type)}</td><td>${_esc(f.fields)}</td><td>${f.cnt ?? 0}</td>`;
+    fieldT.appendChild(tr);
+  }
+  if(!topFields.length){
+    fieldT.innerHTML = `<tr><td colspan="3" class="muted">暂无数据</td></tr>`;
+  }
+
+  readable.style.display = 'block';
+}
+
+async function genReport(){
+  _setMonthDefault();
+  const month = document.getElementById('month').value.trim();
+  const hint = document.getElementById('reportHint');
+  const pre = document.getElementById('report');
+  hint.textContent = 'generating...';
+  pre.textContent = 'loading...';
+  try{
+    const r = await fetch(`/api/admin/privacy/report/generate?month=${encodeURIComponent(month)}`, {method:'POST'});
+    const j = await r.json();
+    pre.textContent = JSON.stringify(j, null, 2);
+    if(!r.ok) throw new Error(j?.message || '生成失败');
+    hint.textContent = '生成成功';
+    _renderReportReadable(j);
+  }catch(e){
+    hint.textContent = 'error: ' + e;
+  }
+}
+
+async function getReport(){
+  _setMonthDefault();
+  const month = document.getElementById('month').value.trim();
+  const hint = document.getElementById('reportHint');
+  const pre = document.getElementById('report');
+  hint.textContent = 'loading...';
+  pre.textContent = 'loading...';
+  try{
+    const r = await fetch(`/api/admin/privacy/report?month=${encodeURIComponent(month)}`);
+    const j = await r.json();
+    pre.textContent = JSON.stringify(j, null, 2);
+    if(!r.ok) throw new Error(j?.message || '获取失败');
+    hint.textContent = '加载成功';
+    _renderReportReadable(j);
+  }catch(e){
+    hint.textContent = 'error: ' + e;
+  }
+}
+
+_setMonthDefault();
+loadStatus();
+</script>
+{% endblock %}

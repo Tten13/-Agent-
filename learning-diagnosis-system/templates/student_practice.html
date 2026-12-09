@@ -1,0 +1,283 @@
+{% extends "base.html" %}
+{% block title %}答题练习{% endblock %}
+
+{% block css %}
+.modeBar{
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:10px;
+  padding:10px 12px;
+  border:1px solid var(--line);
+  border-radius:10px;
+}
+.modeBadge{
+  display:inline-flex;
+  align-items:center;
+  gap:8px;
+  padding:6px 10px;
+  border-radius:999px;
+  font-size:13px;
+  border:1px solid var(--line);
+  background:#fff;
+}
+.modeBadge .dot{ width:10px;height:10px;border-radius:50%; background:#6b7280; }
+.modeBadge.test{ background:#fff7ed; border-color:#fed7aa; }
+.modeBadge.test .dot{ background:#f59e0b; }
+.modeBadge.normal{ background:#eff6ff; border-color:#bfdbfe; }
+.modeBadge.normal .dot{ background:#3b82f6; }
+.smallHint{ font-size:12px; color:var(--muted); margin-top:6px; }
+.optBtn[disabled]{ opacity:0.6; cursor:not-allowed; }
+.answerBox{
+  margin-top:10px;
+  padding:10px 12px;
+  border:1px dashed #f59e0b;
+  border-radius:10px;
+  background:#fff7ed;
+  display:none;
+}
+{% endblock %}
+
+{% block content %}
+<h2>答题练习</h2>
+<div id="targetKpHint" class="muted" style="margin-bottom:10px;"></div>
+
+<div class="card modeBar">
+  <div>
+    <div id="modeBadge" class="modeBadge normal">
+      <span class="dot"></span>
+      <span id="modeText">正常模式</span>
+    </div>
+    <div class="smallHint" id="modeHint">
+      正常模式：答错自动下一题，答对不自动跳（手动点“下一题”）。
+      测试模式：可直接显示正确答案（不提交也能看），且不自动跳题。
+    </div>
+  </div>
+
+  <div style="display:flex; gap:10px; flex-wrap:wrap;">
+    <button onclick="location.href='/student/plan'">返回计划</button>
+    <button onclick="location.href='/student/diagnosis'">返回诊断</button>
+    <button onclick="toggleMode()">切换模式</button>
+  </div>
+</div>
+
+<div id="err" class="error"></div>
+
+<div class="card" id="qbox" style="display:none;">
+  <div class="muted" id="kp"></div>
+  <div style="margin-top:10px; font-size:16px; text-align:left;" id="stem"></div>
+
+  <div style="margin-top:12px; display:grid; gap:10px;">
+    <button class="optBtn" onclick="choose('A')" id="optA"></button>
+    <button class="optBtn" onclick="choose('B')" id="optB"></button>
+    <button class="optBtn" onclick="choose('C')" id="optC"></button>
+    <button class="optBtn" onclick="choose('D')" id="optD"></button>
+  </div>
+
+  <!-- ✅ 测试模式：不提交也能看正确答案 -->
+  <div class="answerBox" id="answerBox">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+      <div><b>正确答案：</b><span id="answerText">?</span></div>
+      <button onclick="hideAnswer()">隐藏答案</button>
+    </div>
+    <div class="smallHint">测试模式下仅用于你调试题库与流程，不建议学生使用。</div>
+  </div>
+
+  <div class="muted" style="margin-top:10px;" id="feedback"></div>
+
+  <div style="margin-top:10px; display:flex; gap:10px; flex-wrap:wrap;">
+    <button onclick="nextQ()">下一题</button>
+    <button id="showAnswerBtn" style="display:none;" onclick="showAnswer()">显示答案（测试模式）</button>
+  </div>
+</div>
+
+<div class="card" id="empty" style="display:none;">
+  <div class="muted">题库为空，请联系管理员在“题库管理”导入示例题库。</div>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+loadCurrentUser("student");
+
+let currentQ = null;
+let isSubmitting = false;
+
+// ------------------------
+// 模式：URL ?test=1 控制，并可切换写回 URL
+// ------------------------
+function getTestModeFromURL(){
+  const u = new URL(window.location.href);
+  const v = u.searchParams.get("test");
+  return v === "1" || v === "true";
+}
+function setTestModeToURL(on){
+  const u = new URL(window.location.href);
+  if(on){ u.searchParams.set("test", "1"); }
+  else{ u.searchParams.delete("test"); }
+  window.location.href = u.toString();
+}
+let TEST_MODE = getTestModeFromURL();
+
+function getTargetKpFromURL(){
+  const u = new URL(window.location.href);
+  return (u.searchParams.get("kp") || "").trim();
+}
+const TARGET_KP = getTargetKpFromURL();
+if(TARGET_KP){
+  document.getElementById("targetKpHint").innerText = `当前按学习计划练习：${TARGET_KP}`;
+}
+
+function buildNextQuestionUrl(){
+  if(!TARGET_KP) return "/api/student/practice/next";
+  return `/api/student/practice/next?kp=${encodeURIComponent(TARGET_KP)}`;
+}
+
+function renderModeUI(){
+  const badge = document.getElementById("modeBadge");
+  const text = document.getElementById("modeText");
+  const showBtn = document.getElementById("showAnswerBtn");
+  if(TEST_MODE){
+    badge.classList.remove("normal"); badge.classList.add("test");
+    text.innerText = "测试模式";
+    showBtn.style.display = "inline-block";
+  }else{
+    badge.classList.remove("test"); badge.classList.add("normal");
+    text.innerText = "正常模式";
+    showBtn.style.display = "none";
+  }
+}
+function toggleMode(){ setTestModeToURL(!TEST_MODE); }
+renderModeUI();
+
+// ------------------------
+// API helper
+// ------------------------
+async function api(url, method="GET", body=null){
+  const res = await fetch(url, {
+    method,
+    headers: body ? {"Content-Type":"application/json"} : undefined,
+    credentials:"include",
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const json = await res.json().catch(()=> ({}));
+  if(!res.ok){
+    const detail = json.detail ? ("\n\n" + json.detail) : "";
+    throw new Error((json.message || json.error || ("请求失败："+res.status)) + detail);
+  }
+  return json;
+}
+
+// ------------------------
+// UI helpers
+// ------------------------
+function setErr(msg){ document.getElementById("err").innerText = msg || ""; }
+function setOptionsDisabled(disabled){
+  ["optA","optB","optC","optD"].forEach(id => document.getElementById(id).disabled = !!disabled);
+}
+function hideAnswer(){
+  document.getElementById("answerBox").style.display = "none";
+}
+async function showAnswer(){
+  // ✅ 不提交也能看：直接从后端取正确答案
+  if(!currentQ) return;
+  try{
+    setErr("");
+    const json = await api(`/api/student/practice/answer?question_id=${encodeURIComponent(currentQ.id)}`);
+    document.getElementById("answerText").innerText = (json.answer || "?");
+    document.getElementById("answerBox").style.display = "block";
+  }catch(e){
+    setErr(e.message || "获取答案失败");
+  }
+}
+
+function showQ(q){
+  currentQ = q;
+  document.getElementById("qbox").style.display="block";
+  document.getElementById("empty").style.display="none";
+  document.getElementById("feedback").innerText="";
+  setOptionsDisabled(false);
+  hideAnswer();
+
+  document.getElementById("kp").innerText = `知识点：${q.knowledge_point || ""}（题号ID=${q.id}）`;
+  document.getElementById("stem").innerText = q.stem || "";
+  document.getElementById("optA").innerText = "A. " + (q.opt_a || "");
+  document.getElementById("optB").innerText = "B. " + (q.opt_b || "");
+  document.getElementById("optC").innerText = "C. " + (q.opt_c || "");
+  document.getElementById("optD").innerText = "D. " + (q.opt_d || "");
+}
+
+// ------------------------
+// Next question
+// ------------------------
+async function nextQ(){
+  if(isSubmitting) return;
+  try{
+    setErr("");
+    const json = await api(buildNextQuestionUrl());
+    if(!json.question){
+      document.getElementById("qbox").style.display="none";
+      document.getElementById("empty").style.display="block";
+      return;
+    }
+    showQ(json.question);
+  }catch(e){
+    setErr(e.message || "加载题目失败");
+  }
+}
+
+// ------------------------
+// Submit answer
+// ------------------------
+async function choose(opt){
+  if(!currentQ || isSubmitting) return;
+
+  isSubmitting = true;
+  setOptionsDisabled(true);
+
+  try{
+    setErr("");
+    const json = await api("/api/student/practice/submit", "POST", {
+      question_id: currentQ.id,
+      selected: opt
+    });
+
+    const correct = !!json.correct;
+    const ans = (json.answer || "?");
+
+    if(TEST_MODE){
+      // ✅ 测试模式：显示对错 + 正确答案，但不自动跳题
+      document.getElementById("feedback").innerText =
+        correct ? ` 回答正确（正确答案：${ans}）`
+                : ` 回答错误（正确答案：${ans}）`;
+      document.getElementById("answerText").innerText = ans;
+      document.getElementById("answerBox").style.display = "block";
+      isSubmitting = false;
+      return;
+    }
+
+    // ✅ 正常模式：答错自动下一题；答对不跳（等你手动点）
+    if(!correct){
+      document.getElementById("feedback").innerText = " 回答错误，自动下一题…";
+      setTimeout(async ()=>{
+        isSubmitting = false;
+        await nextQ();
+      }, 650);
+      return;
+    }else{
+      document.getElementById("feedback").innerText = " 回答正确（可点击“下一题”继续）";
+      isSubmitting = false;
+      return;
+    }
+
+  }catch(e){
+    setErr(e.message || "提交失败");
+    isSubmitting = false;
+    setOptionsDisabled(false);
+  }
+}
+
+// init
+nextQ();
+</script>
+{% endblock %}

@@ -1,0 +1,89 @@
+{% extends 'base.html' %}
+{% block title %}风险学生{% endblock %}
+
+{% block content %}
+<h2>风险学生</h2>
+<div class="muted">根据近 N 天练习数据自动标记高风险学生（MVP）：练习量足够但正确率偏低，或存在明显“连续错”知识点。用于答辩演示“教学诊断”的教师端价值。</div>
+
+<div class="card" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between;">
+  <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+    <label>天数 <input id="days" value="7" style="width:70px;" /></label>
+    <label>最小练习量 <input id="min_total" value="20" style="width:70px;" /></label>
+    <label>最大正确率 <input id="max_acc" value="0.4" style="width:70px;" /></label>
+    <button class="btn" type="button" onclick="loadRisk()">刷新</button>
+  </div>
+  <div>
+    <a class="btn" href="/teacher">返回</a>
+  </div>
+</div>
+
+<div id="err" class="error"></div>
+
+<table style="width:100%; margin-top:12px;">
+  <thead>
+    <tr>
+      <th>学生ID</th>
+      <th>姓名</th>
+      <th>账号</th>
+      <th>练习量</th>
+      <th>正确率</th>
+      <th>主要薄弱点</th>
+      <th>原因</th>
+      <th>教学建议</th>
+      <th>操作</th>
+    </tr>
+  </thead>
+  <tbody id="tbody"></tbody>
+</table>
+{% endblock %}
+
+{% block script %}
+<script>
+loadCurrentUser('teacher');
+function esc(s){s=String(s??'');return s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');}
+
+async function loadRisk(){
+  const err = document.getElementById('err');
+  err.innerText = '';
+  const days = encodeURIComponent(document.getElementById('days').value || '7');
+  const minTotal = encodeURIComponent(document.getElementById('min_total').value || '20');
+  const maxAcc = encodeURIComponent(document.getElementById('max_acc').value || '0.4');
+  const url = `/api/teacher/risk/students?days=${days}&min_total=${minTotal}&max_acc=${maxAcc}`;
+
+  const res = await fetch(url, {credentials:'include'});
+  const j = await res.json().catch(()=>({}));
+  if(!res.ok){
+    err.innerText = j.message || j.error || '加载失败';
+    return;
+  }
+
+  const items = j.items || [];
+  const tb = document.getElementById('tbody');
+  tb.innerHTML = '';
+  if(items.length === 0){
+    tb.innerHTML = '<tr><td colspan="9" class="muted">暂无高风险学生</td></tr>';
+    return;
+  }
+
+  for(const it of items){
+    const acc = (it.acc === null || it.acc === undefined) ? '' : Number(it.acc).toFixed(2);
+    const kps = (it.top_kps || []).join('、');
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${esc(it.student_id)}</td>
+      <td>${esc(it.student_name || '')}</td>
+      <td>${esc(it.student_account || '')}</td>
+      <td>${esc(it.total ?? '')}</td>
+      <td>${esc(acc)}</td>
+      <td>${esc(kps)}</td>
+      <td style="max-width:260px; white-space:pre-wrap;">${esc(it.reason || '')}</td>
+      <td style="max-width:300px; white-space:pre-wrap;">${esc(it.suggestion || '')}</td>
+      <td><a class="btn" href="/teacher/student/${encodeURIComponent(it.student_id)}">详情</a></td>
+    `;
+    tb.appendChild(tr);
+  }
+}
+
+loadRisk();
+</script>
+{% endblock %}

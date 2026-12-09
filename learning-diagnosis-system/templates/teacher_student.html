@@ -1,0 +1,358 @@
+{% extends "base.html" %}
+{% block title %}教师端 · 学生详情{% endblock %}
+
+{% block content %}
+<h2>教师端 · 学生详情</h2>
+<div class="muted">查看学生诊断概览、学习计划、最近推送与错题记录，并可直接发送学习提醒。</div>
+
+<div class="card" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between;">
+  <div class="muted"> </div>
+  <div style="display:flex; gap:8px; flex-wrap:wrap;">
+    <button class="btn" type="button" onclick="loadAll()">刷新</button>
+    <a class="btn" href="/teacher">返回教师首页</a>
+    <a class="btn" href="/teacher/risk">风险学生</a>
+  </div>
+</div>
+
+<div id="err" class="error"></div>
+
+<div class="card" style="margin-top:12px;">
+  <div id="studentMeta" class="muted">正在获取学生信息...</div>
+</div>
+
+<div class="card" style="margin-top:12px;">
+  <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+    <div>
+      <b>Agent 学习摘要</b>
+      <div class="muted" style="margin-top:4px;">展示当前待观察建议、最近一次学习反馈结算和当前策略参数快照。</div>
+    </div>
+  </div>
+  <div id="agentSummaryBox" style="margin-top:8px;"></div>
+</div>
+
+<div class="card" style="margin-top:12px;">
+  <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+    <div>
+      <b>学习计划</b>
+      <div class="muted" style="margin-top:4px;">展示该学生最近一次学习计划的知识点、目标题量与完成进度。</div>
+    </div>
+  </div>
+  <div id="planBox" style="margin-top:8px;"></div>
+</div>
+
+<div class="card" style="margin-top:12px;">
+  <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+    <div>
+      <b>最近一次教师推送</b>
+      <div class="muted" style="margin-top:4px;">显示最近一次推送的知识点、内容与阅读状态。</div>
+    </div>
+  </div>
+  <div id="latestPushBox" style="margin-top:8px;"></div>
+  <div id="pushHistoryBox" style="margin-top:12px;"></div>
+</div>
+
+<div class="card" style="margin-top:12px;">
+  <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+    <div>
+      <b>发送学习提醒</b>
+      <div class="muted" style="margin-top:4px;">教师可针对具体知识点向学生推送学习建议。</div>
+    </div>
+  </div>
+
+  <div style="margin-top:10px;">
+    <label for="kpInput">知识点</label>
+    <input id="kpInput" class="input" placeholder="例如：函数极限" style="width:100%; margin-top:6px;">
+  </div>
+
+  <div style="margin-top:10px;">
+    <label for="msgInput">推送内容</label>
+    <textarea id="msgInput" class="input" rows="4" placeholder="请输入发给学生的学习建议" style="width:100%; margin-top:6px;"></textarea>
+  </div>
+
+  <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:10px;">
+    <button class="btn" type="button" onclick="sendPush()">发送推送</button>
+    <span id="pushResult" class="muted"></span>
+  </div>
+</div>
+
+<div class="card" style="margin-top:12px;">
+  <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+    <div>
+      <b>错题记录</b>
+      <div class="muted" style="margin-top:4px;">自动读取该学生最近错题，用于辅助教师干预。</div>
+    </div>
+  </div>
+
+  <table style="margin-top:12px; width:100%;">
+    <thead>
+      <tr>
+        <th>题目ID</th>
+        <th>知识点</th>
+        <th>学生答案</th>
+        <th>正确答案</th>
+        <th>时间</th>
+      </tr>
+    </thead>
+    <tbody id="wrongQuestionTable"></tbody>
+  </table>
+  <div id="emptyWrong" class="muted" style="display:none; margin-top:8px;">暂无错题记录</div>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+loadCurrentUser("teacher");
+
+const studentId = {{ student_id|tojson }};
+
+function esc(s){
+  return String(s ?? "")
+    .replaceAll("&","&amp;")
+    .replaceAll("<","&lt;")
+    .replaceAll(">","&gt;");
+}
+
+function renderStudentMeta(student){
+  const box = document.getElementById("studentMeta");
+  if(!student){
+    box.innerText = "未获取到学生信息";
+    return;
+  }
+  box.innerText = `学生ID：${student.student_id || ""}    姓名：${student.student_name || ""}    账号：${student.student_account || ""}`;
+}
+
+function renderAgentSummary(summary){
+  const box = document.getElementById("agentSummaryBox");
+  box.innerHTML = "";
+
+  if(!summary){
+    box.innerHTML = `<div class="muted">暂无 Agent 学习摘要</div>`;
+    return;
+  }
+
+  const pending = summary.pending_decision;
+  const latest = summary.latest_learning;
+  const policy = summary.policy_snapshot || {};
+
+  let html = '';
+
+  if(pending){
+    const state = pending.prev_state || {};
+    html += `
+      <div class="card" style="margin-top:8px;">
+        <div><b>当前待观察建议</b></div>
+        <div class="muted" style="margin-top:4px;">决策ID：${esc(pending.decision_id || '')}</div>
+        <div class="muted" style="margin-top:4px;">建议动作：${esc(pending.action_text || '')}</div>
+        <div class="muted" style="margin-top:4px;">状态快照：得分 ${esc((state.total_score ?? 0).toFixed ? Number(state.total_score).toFixed(2) : state.total_score || 0)}，正确率 ${esc((state.accuracy ?? 0).toFixed ? Number(state.accuracy).toFixed(2) : state.accuracy || 0)}，风险 ${Number(state.risk_flag || 0) === 1 ? '高风险' : '稳定'}</div>
+        <div class="muted" style="margin-top:4px;">${esc(pending.waiting_text || '')}</div>
+        <div style="margin-top:8px;">
+          <b>本轮动作评分</b>
+          <div class="muted" style="margin-top:4px;">${(pending.scores_before || []).length ? pending.scores_before.map((v,i)=>`动作${i}: ${Number(v).toFixed(4)}`).join(' / ') : '暂无评分'}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  if(latest){
+    html += `
+      <div class="card" style="margin-top:8px;">
+        <div><b>最近一次学习更新</b></div>
+        <div class="muted" style="margin-top:4px;">动作：${esc(latest.action_text || '')}</div>
+        <div class="muted" style="margin-top:4px;">reward：${esc(latest.reward || 0)}</div>
+        <div class="muted" style="margin-top:4px;">预测值：${esc(latest.prediction_before || 0)}，误差：${esc(latest.error || 0)}</div>
+        <div class="muted" style="margin-top:4px;">累计更新次数：${esc(latest.update_count || 0)}，平均 reward：${esc(latest.avg_reward || 0)}</div>
+        <div class="muted" style="margin-top:4px;">反馈说明：${esc(latest.effect_text || '')}</div>
+        <details style="margin-top:8px;">
+          <summary>查看参数更新前后</summary>
+          <div class="muted" style="margin-top:6px;">更新前：${(latest.weights_before || []).map(v=>Number(v).toFixed(4)).join(', ') || '暂无'}</div>
+          <div class="muted" style="margin-top:4px;">更新后：${(latest.weights_after || []).map(v=>Number(v).toFixed(4)).join(', ') || '暂无'}</div>
+        </details>
+      </div>
+    `;
+  }
+
+  html += `
+    <div class="card" style="margin-top:8px;">
+      <div><b>当前策略快照</b></div>
+      <div class="muted" style="margin-top:4px;">epsilon：${esc(policy.epsilon || 0)}，lr：${esc(policy.lr || 0)}，累计更新：${esc(policy.update_count || 0)}</div>
+      <div class="muted" style="margin-top:4px;">平均 reward：${esc(policy.avg_reward || 0)}</div>
+    </div>
+  `;
+
+  box.innerHTML = html;
+}
+
+function renderPlan(plan){
+  const box = document.getElementById("planBox");
+  box.innerHTML = "";
+
+  if(!plan || plan.length === 0){
+    box.innerHTML = `<div class="muted">暂无学习计划</div>`;
+    return;
+  }
+
+  for(const p of plan){
+    const div = document.createElement("div");
+    div.className = "card";
+    div.style.marginTop = "8px";
+    div.innerHTML = `
+      <div><b>${esc(p.knowledge_point || "")}</b></div>
+      <div class="muted" style="margin-top:4px;">完成进度：${esc(p.done_questions || 0)} / ${esc(p.target_questions || 0)}</div>
+      <div class="muted" style="margin-top:4px;">目标正确率：${esc(p.target_accuracy ?? 0)}</div>
+    `;
+    box.appendChild(div);
+  }
+}
+
+
+function renderPushHistory(items){
+  const box = document.getElementById("pushHistoryBox");
+  const rows = items || [];
+  if(!rows.length){
+    box.innerHTML = `<div class="muted">暂无推送记录</div>`;
+    return;
+  }
+  box.innerHTML = `
+    <div class="muted" style="margin-bottom:8px;">最近推送记录（含已读状态）</div>
+    <table style="width:100%;">
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>知识点</th>
+          <th>发送时间</th>
+          <th>阅读状态</th>
+          <th>内容</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rows.map(it => `
+          <tr>
+            <td>${esc(it.id)}</td>
+            <td>${esc(it.knowledge_point || "")}</td>
+            <td>${esc(it.created_at || "")}</td>
+            <td>${esc(it.read_at || "未读")}</td>
+            <td>${esc(it.message || "")}</td>
+          </tr>
+        `).join("")}
+      </tbody>
+    </table>
+  `;
+}
+
+
+function renderLatestPush(push){
+  const box = document.getElementById("latestPushBox");
+  box.innerHTML = "";
+
+  if(!push){
+    box.innerHTML = `<div class="muted">暂无推送记录</div>`;
+    return;
+  }
+
+  const div = document.createElement("div");
+  div.className = "card";
+  div.style.marginTop = "8px";
+  div.innerHTML = `
+    <div><b>${esc(push.knowledge_point || "未填写知识点")}</b></div>
+    <div class="muted" style="margin-top:4px;">发送时间：${esc(push.created_at || "")}</div>
+    <div class="muted" style="margin-top:4px;">阅读时间：${esc(push.read_at || "未读")}</div>
+    <pre style="white-space:pre-wrap; margin-top:8px; background:#f6f6f6; padding:8px; border-radius:8px;">${esc(push.message || "")}</pre>
+  `;
+  box.appendChild(div);
+}
+
+function renderWrongQuestions(items){
+  const tbody = document.getElementById("wrongQuestionTable");
+  const empty = document.getElementById("emptyWrong");
+  tbody.innerHTML = "";
+
+  if(!items || items.length === 0){
+    empty.style.display = "block";
+    return;
+  }
+
+  empty.style.display = "none";
+
+  for(const q of items){
+    const correctAnswer = q.question && q.question.answer ? q.question.answer : "";
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td>${esc(q.question_id || "")}</td>
+      <td>${esc(q.knowledge_point || "")}</td>
+      <td>${esc(q.selected || "")}</td>
+      <td>${esc(correctAnswer)}</td>
+      <td>${esc(q.created_at || "")}</td>
+    `;
+    tbody.appendChild(tr);
+  }
+}
+
+async function loadOverview(){
+  document.getElementById("err").innerText = "";
+  const res = await fetch(`/api/teacher/student/${studentId}/overview`, {credentials:"include"});
+  const json = await res.json().catch(()=>({}));
+
+  if(!res.ok){
+    document.getElementById("err").innerText = json.message || json.error || "获取学生详情失败";
+    return;
+  }
+
+  renderStudentMeta(json.student);
+  renderAgentSummary(json.agent_summary || null);
+  renderPlan(json.plan || []);
+  renderLatestPush(json.latest_push || null);
+  renderPushHistory(json.recent_pushes || []);
+}
+
+async function loadWrongQuestions(){
+  const res = await fetch(`/api/teacher/student/${studentId}/wrong_questions`, {credentials:"include"});
+  const json = await res.json().catch(()=>({}));
+
+  if(!res.ok){
+    document.getElementById("err").innerText = json.message || json.error || "获取错题失败";
+    return;
+  }
+
+  renderWrongQuestions(json.items || []);
+}
+
+async function sendPush(){
+  const kp = document.getElementById("kpInput").value.trim();
+  const message = document.getElementById("msgInput").value.trim();
+
+  if(!kp){
+    alert("请先填写知识点");
+    return;
+  }
+
+  const res = await fetch(`/api/teacher/student/${studentId}/push`, {
+    method: "POST",
+    headers: {"Content-Type":"application/json"},
+    credentials:"include",
+    body: JSON.stringify({
+      knowledge_point: kp,
+      message: message
+    })
+  });
+
+  const json = await res.json().catch(()=>({}));
+
+  if(!res.ok){
+    alert(json.message || json.error || "发送失败");
+    return;
+  }
+
+  document.getElementById("pushResult").innerText = `发送成功，push_id=${json.push_id}`;
+  document.getElementById("msgInput").value = "";
+  await loadOverview();
+}
+
+async function loadAll(){
+  document.getElementById("err").innerText = "";
+  await loadOverview();
+  await loadWrongQuestions();
+}
+
+loadAll();
+</script>
+{% endblock %}

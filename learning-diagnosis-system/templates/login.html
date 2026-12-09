@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>登录</title>
+  <style>
+    body{
+      font-family: Arial, sans-serif;
+      background:#f6f7f9;
+      display:flex;
+      justify-content:center;
+      align-items:center;
+      height:100vh;
+      margin:0;
+    }
+    .box{
+      width:360px;
+      background:#fff;
+      border:1px solid #e5e7eb;
+      border-radius:10px;
+      padding:24px 26px;
+    }
+    h2{
+      margin-top:0;
+      text-align:center;
+    }
+    label{
+      display:block;
+      margin-top:12px;
+      font-size:14px;
+    }
+    select, input{
+      width:100%;
+      padding:8px;
+      margin-top:6px;
+      box-sizing:border-box;
+    }
+    button{
+      margin-top:16px;
+      padding:10px;
+      width:100%;
+      cursor:pointer;
+    }
+    .secondary{
+      margin-top:10px;
+      background:#f3f4f6;
+      border:1px solid #e5e7eb;
+    }
+    .error{
+      color:#b30000;
+      margin-top:10px;
+      white-space:pre-wrap;
+      font-size:13px;
+    }
+  </style>
+</head>
+<body>
+
+<div class="box">
+  <h2>用户登录</h2>
+
+  <label>身份</label>
+  <select id="role">
+    <option value="student">学生</option>
+    <option value="teacher">教师</option>
+    <option value="admin">管理员</option>
+  </select>
+
+  <label>账号</label>
+  <input id="account" autocomplete="username">
+
+  <label>密码</label>
+  <input id="password" type="password" autocomplete="current-password">
+
+  <button onclick="doLogin()">登录</button>
+  <button class="secondary" onclick="goHome()">返回首页</button>
+
+  <div id="err" class="error"></div>
+</div>
+
+<script>
+async function doLogin(){
+  const role = document.getElementById("role").value;
+  const account = document.getElementById("account").value.trim();
+  const password = document.getElementById("password").value;
+
+  const res = await fetch("/api/auth/login", {
+    method:"POST",
+    headers:{ "Content-Type":"application/json" },
+    credentials:"include",
+    body: JSON.stringify({ role, account, password })
+  });
+
+  const json = await res.json().catch(()=> ({}));
+  if(!res.ok){
+    document.getElementById("err").innerText =
+      json.message || "登录失败";
+    return;
+  }
+
+  // 登录成功 → 跳转到 home，让 home 决定去哪个角色页
+  window.location.href = "/";
+}
+
+function goHome(){
+  window.location.href = "/";
+}
+</script>
+
+</body>
+</html>

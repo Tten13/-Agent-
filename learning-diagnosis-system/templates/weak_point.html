@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>学生诊断</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 24px; }
+    .top { display:flex; gap:12px; align-items:center; }
+    button { padding: 7px 12px; cursor: pointer; }
+    .muted { color:#666; font-size: 13px; }
+    .error { color:#b30000; white-space: pre-wrap; margin-top: 10px; }
+    table { width: 720px; border-collapse: collapse; margin-top: 14px; }
+    th, td { border: 1px solid #ddd; padding: 8px; }
+    th { background: #f6f6f6; text-align: left; }
+    .meta { margin-top: 10px; }
+  </style>
+</head>
+<body>
+
+<h2>薄弱知识点诊断（学生端）</h2>
+
+<div class="top">
+  <button onclick="runDiagnosis()">开始诊断（生成新记录）</button>
+  <button onclick="loadLatest()">刷新最新结果</button>
+  <button onclick="goHome()">返回主页</button>
+</div>
+
+<div class="meta muted" id="meta"></div>
+<div class="error" id="err"></div>
+
+<table>
+  <thead>
+    <tr>
+      <th style="width: 260px;">知识点</th>
+      <th style="width: 140px;">得分</th>
+      <th style="width: 180px;">掌握程度</th>
+    </tr>
+  </thead>
+  <tbody id="tbody"></tbody>
+</table>
+
+<script>
+function setErr(msg) {
+  document.getElementById("err").innerText = msg || "";
+}
+
+function goHome() {
+  window.location.href = "/home";
+}
+
+function render(metaText, rows) {
+  document.getElementById("meta").innerText = metaText || "";
+  const tb = document.getElementById("tbody");
+  tb.innerHTML = "";
+
+  if (!rows || rows.length === 0) {
+    tb.innerHTML = "<tr><td colspan='3'>暂无诊断数据。点击“开始诊断”生成一次。</td></tr>";
+    return;
+  }
+
+  rows.forEach(r => {
+    const kp = r.knowledge_point || "";
+    const score = (r.total_score !== undefined && r.total_score !== null) ? Number(r.total_score).toFixed(2) : "";
+    const level = r.level || "";  // ✅ 关键：显示后端补齐的 level
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${kp}</td><td>${score}</td><td>${level}</td>`;
+    tb.appendChild(tr);
+  });
+}
+
+async function loadLatest() {
+  setErr("");
+  try {
+    const res = await fetch("/api/student/diagnosis", { credentials: "include" });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(JSON.stringify(json));
+
+    const meta = json.diagnosis_id
+      ? `最新诊断ID：${json.diagnosis_id}  时间：${json.created_at || ""}`
+      : "当前没有历史诊断记录。";
+
+    render(meta, json.data || []);
+  } catch (e) {
+    setErr("加载失败：\n" + (e.message || "unknown") + "\n\n如果提示 unauthorized，请先登录学生账号。");
+  }
+}
+
+async function runDiagnosis() {
+  setErr("");
+  try {
+    const res = await fetch("/api/student/diagnosis", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({}) // 预留扩展参数
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(JSON.stringify(json));
+
+    const meta = `已生成新诊断：ID=${json.diagnosis_id}`;
+    render(meta, json.data || []);
+  } catch (e) {
+    setErr("诊断失败：\n" + (e.message || "unknown"));
+  }
+}
+
+// 进入页面先加载最新
+loadLatest();
+</script>
+
+</body>
+</html>

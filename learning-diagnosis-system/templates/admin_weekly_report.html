@@ -1,0 +1,197 @@
+{% extends "base.html" %}
+{% block title %}周报与统计{% endblock %}
+
+{% block content %}
+<h2>周报与统计（离线聚合产物）</h2>
+<div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+  <button onclick="location.href='/admin'">返回管理员首页</button>
+</div>
+<div class="muted">
+  说明：本页用于触发/查看“周度统计报告”。优先使用 PySpark 进行离线聚合；若运行环境受限（常见于 Windows 防火墙/端口策略），会自动降级为等价的本地聚合，但产出字段一致，保证报告可生成。
+</div>
+
+<div class="card" style="margin-top:12px;">
+  <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end;">
+    <div>
+      <div class="muted">ISO 周（YYYY-WW）</div>
+      <input id="week" placeholder="2026-05" style="min-width:140px;"/>
+    </div>
+
+    <div>
+      <div class="muted">或 start（YYYY-MM-DD）</div>
+      <input id="start" placeholder="2026-02-01" style="min-width:140px;"/>
+    </div>
+
+    <div>
+      <div class="muted">end（YYYY-MM-DD）</div>
+      <input id="end" placeholder="2026-02-07" style="min-width:140px;"/>
+    </div>
+
+    <button onclick="genWeekly()">生成周报</button>
+    <button onclick="loadLatest()">查看最新周报</button>
+
+    <div class="muted" id="hint"></div>
+  </div>
+</div>
+
+<div id="readable" class="card" style="margin-top:12px; display:none;">
+  <h3 style="margin-top:0;">周报摘要</h3>
+
+  <div style="display:flex; gap:10px; flex-wrap:wrap;">
+    <div class="card" style="padding:10px; min-width:220px;">
+      <div class="muted">统计范围</div>
+      <div style="margin-top:6px;" id="r_range">-</div>
+      <div class="muted" style="margin-top:6px;" id="r_engine"></div>
+    </div>
+
+    <div class="card" style="padding:10px; min-width:160px;">
+      <div class="muted">总练习量</div>
+      <div style="font-size:22px; font-weight:700;" id="r_total">-</div>
+    </div>
+
+    <div class="card" style="padding:10px; min-width:160px;">
+      <div class="muted">正确率</div>
+      <div style="font-size:22px; font-weight:700;" id="r_acc">-</div>
+    </div>
+
+    <div class="card" style="padding:10px; min-width:200px;">
+      <div class="muted">教师数（有数据）</div>
+      <div style="font-size:22px; font-weight:700;" id="r_tcnt">-</div>
+    </div>
+  </div>
+
+  <div style="margin-top:12px; overflow:auto;">
+    <h4 style="margin:8px 0;">按教师汇总（按正确率升序）</h4>
+    <table class="table" style="min-width:860px;">
+      <thead>
+        <tr>
+          <th>教师ID</th>
+          <th>练习量</th>
+          <th>正确数</th>
+          <th>正确率</th>
+          <th>Top 错题知识点</th>
+        </tr>
+      </thead>
+      <tbody id="tTable"></tbody>
+    </table>
+  </div>
+</div>
+
+<details class="card" style="margin-top:12px;">
+  <summary>查看原始 JSON（可追溯数据）</summary>
+  <pre id="raw" style="white-space:pre-wrap; background:#111; color:#eee; padding:10px; border-radius:8px; overflow:auto; max-height:520px;">（尚未加载）</pre>
+</details>
+
+<script>
+function _esc(s){
+  return String(s ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+}
+function _pct(x){
+  try{ return (Number(x)*100).toFixed(1) + '%'; }catch(e){ return '-'; }
+}
+function _fmtRange(r){
+  if(!r) return '-';
+  const s = r.start || r.start_at || '';
+  const e = r.end || r.end_at || '';
+  return `${s} ~ ${e}`;
+}
+function _topKps(row){
+  const items = row.top_wrong_kps || [];
+  if(!items.length) return '<span class="muted">-</span>';
+  return items.slice(0,3).map(x => `${_esc(x.kp)}(${x.wrong_cnt})`).join('，');
+}
+
+function _render(report){
+  document.getElementById('raw').textContent = JSON.stringify(report, null, 2);
+
+  const g = report.global || {};
+  const range = report.range || {};
+  const engine = report.engine || '-';
+  const byT = report.by_teacher || [];
+
+  document.getElementById('r_range').textContent = _fmtRange(range);
+  document.getElementById('r_engine').textContent = `计算引擎：${engine}`;
+  document.getElementById('r_total').textContent = g.total ?? 0;
+  document.getElementById('r_acc').textContent = _pct(g.acc ?? 0);
+  document.getElementById('r_tcnt').textContent = byT.length;
+
+  const tbody = document.getElementById('tTable');
+  tbody.innerHTML = '';
+  for(const t of byT){
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${_esc(t.teacher_id)}</td>
+      <td>${t.total ?? 0}</td>
+      <td>${t.correct ?? 0}</td>
+      <td>${_pct(t.acc ?? 0)}</td>
+      <td>${_topKps(t)}</td>
+    `;
+    tbody.appendChild(tr);
+  }
+  if(!byT.length){
+    tbody.innerHTML = `<tr><td colspan="5" class="muted">暂无教师维度数据（请确保存在师生分配关系 + attempt 记录）</td></tr>`;
+  }
+
+  document.getElementById('readable').style.display = 'block';
+}
+
+async function genWeekly(){
+  const hint = document.getElementById('hint');
+  hint.textContent = 'generating...';
+  document.getElementById('raw').textContent = 'loading...';
+
+  const week = document.getElementById('week').value.trim();
+  const start = document.getElementById('start').value.trim();
+  const end = document.getElementById('end').value.trim();
+
+  const qs = new URLSearchParams();
+  if(week) qs.set('week', week);
+  if(start) qs.set('start', start);
+  if(end) qs.set('end', end);
+
+  try{
+    const r = await fetch(`/api/admin/jobs/weekly_report/generate?${qs.toString()}`, {method:'POST'});
+    const j = await r.json();
+    if(!r.ok) throw new Error(j?.message || '生成失败');
+    hint.textContent = '生成成功';
+    // 生成接口返回 {ok, report_key}，随后拉取 latest
+    await loadLatest();
+  }catch(e){
+    hint.textContent = 'error: ' + e;
+  }
+}
+
+async function loadLatest(){
+  const hint = document.getElementById('hint');
+  hint.textContent = 'loading...';
+  document.getElementById('raw').textContent = 'loading...';
+
+  try{
+    const r = await fetch('/api/admin/jobs/weekly_report/latest');
+
+    const j = await r.json();
+
+    if(!r.ok){
+      throw new Error(j?.message || '获取失败');
+    }
+
+    console.log("weekly latest =", j);
+
+    const report =
+      j.item?.report ||
+      j.report ||
+      j.content_json ||
+      j.content ||
+      {};
+
+    _render(report);
+
+    hint.textContent = '已加载最新周报';
+
+  }catch(e){
+    console.error(e);
+    hint.textContent = 'error: ' + e;
+  }
+}
+</script>
+{% endblock %}

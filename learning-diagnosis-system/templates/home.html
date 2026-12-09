@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+
+{% block title %}系统首页{% endblock %}
+
+{% block content %}
+<h2>教学诊断与个性化辅导系统</h2>
+
+<div class="muted" style="margin-bottom:16px;">
+  本系统用于分析学生在学习过程中的薄弱知识点，
+  为教师教学与学生自我提升提供数据支持。
+</div>
+
+<div class="card">
+  <p>请选择操作：</p>
+
+  <button onclick="goLogin()">登录</button>
+  <button onclick="goRegister()" style="margin-left:10px;">注册</button>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+async function checkLogin() {
+  const res = await fetch("/api/auth/current", { credentials: "include" });
+  const json = await res.json();
+
+  if (!json.logged_in) return;
+
+  const role = json.user.role;
+  if (role === "student") {
+    window.location.href = "/student/diagnosis";
+  } else if (role === "teacher") {
+    window.location.href = "/teacher";
+  } else if (role === "admin") {
+    window.location.href = "/admin";
+  }
+}
+
+function goLogin() {
+  window.location.href = "/login";
+}
+
+function goRegister() {
+  window.location.href = "/register";
+}
+
+checkLogin();
+</script>
+{% endblock %}

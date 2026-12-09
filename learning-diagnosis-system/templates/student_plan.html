@@ -1,0 +1,251 @@
+{% extends "base.html" %}
+{% block title %}学习计划{% endblock %}
+
+{% block content %}
+<h2>学习计划</h2>
+
+<div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+  <div class="muted">根据你的诊断结果与做题记录生成学习进度。</div>
+  <div style="display:flex; gap:10px; flex-wrap:wrap;">
+    <button onclick="location.href='/student/diagnosis'">返回诊断</button>
+    <button onclick="location.href='/student/practice'">去练习</button>
+  </div>
+</div>
+
+<div id="err" class="error"></div>
+
+<!-- 今日重点 -->
+<div class="card">
+  <h3>今日重点</h3>
+  <div class="muted" id="focusDate">加载中...</div>
+  <table id="focusTbl" style="display:none;">
+    <thead>
+      <tr>
+        <th>知识点</th>
+        <th>今日做题</th>
+        <th>今日正确率</th>
+        <th>计划进度</th>
+      </tr>
+    </thead>
+    <tbody id="focusBody"></tbody>
+  </table>
+  <div class="muted" id="focusEmpty" style="display:none;">
+    暂无今日重点（可能尚未生成学习计划，也未进行诊断）。
+  </div>
+</div>
+
+<!-- ✅ 教师推送 -->
+<div class="card">
+  <h3>教师推送</h3>
+  <div class="muted" id="pushHint">默认显示未读推送</div>
+
+  <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">
+    <button onclick="loadPush(false)">刷新未读</button>
+    <button onclick="loadPush(true)">查看全部</button>
+  </div>
+
+  <table id="pushTbl" style="display:none;">
+    <thead>
+      <tr>
+        <th>时间</th>
+        <th>教师ID</th>
+        <th>知识点</th>
+        <th>内容</th>
+        <th>状态</th>
+        <th>操作</th>
+      </tr>
+    </thead>
+    <tbody id="pushBody"></tbody>
+  </table>
+
+  <div class="muted" id="pushEmpty" style="display:none;">
+    暂无教师推送
+  </div>
+</div>
+
+<!-- 学习计划详情 -->
+<div class="card">
+  <h3>当前学习计划</h3>
+  <div class="muted" id="planTitle">加载中...</div>
+
+  <table id="planTbl" style="display:none;">
+    <thead>
+      <tr>
+        <th>知识点</th>
+        <th>目标题量</th>
+        <th>已完成</th>
+        <th>目标正确率</th>
+        <th>操作</th>
+      </tr>
+    </thead>
+    <tbody id="planBody"></tbody>
+  </table>
+  <div class="muted" id="planEmpty" style="display:none;">暂无学习计划</div>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+loadCurrentUser("student");
+
+function setErr(msg){ document.getElementById("err").innerText = msg || ""; }
+
+async function api(url, method="GET", body=null){
+  const res = await fetch(url, {
+    method,
+    headers: body ? {"Content-Type":"application/json"} : undefined,
+    credentials:"include",
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const json = await res.json().catch(()=> ({}));
+  if(!res.ok){
+    const detail = json.detail ? ("\n\n" + json.detail) : "";
+    throw new Error((json.message || json.error || ("请求失败："+res.status)) + detail);
+  }
+  return json;
+}
+
+function fmtPct(x){
+  if(x === null || x === undefined) return "-";
+  const v = Number(x);
+  if(Number.isNaN(v)) return "-";
+  return (v * 100).toFixed(0) + "%";
+}
+
+function practiceByKp(encodedKp){
+  if(!encodedKp){
+    location.href = "/student/practice";
+    return;
+  }
+  location.href = `/student/practice?kp=${encodedKp}`;
+}
+
+async function loadTodayFocus(){
+  const json = await api("/api/student/today_focus");
+  document.getElementById("focusDate").innerText = `日期：${json.date || ""}`;
+
+  const items = json.items || [];
+  const body = document.getElementById("focusBody");
+  body.innerHTML = "";
+
+  if(items.length === 0){
+    document.getElementById("focusTbl").style.display = "none";
+    document.getElementById("focusEmpty").style.display = "block";
+    return;
+  }
+
+  document.getElementById("focusEmpty").style.display = "none";
+  document.getElementById("focusTbl").style.display = "table";
+
+  items.forEach(it=>{
+    const progress = (it.target_questions > 0)
+      ? `${it.done_questions}/${it.target_questions}`
+      : `${it.done_questions}/-`;
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td>${it.knowledge_point || ""}</td>
+      <td>${it.today_done ?? 0}</td>
+      <td>${fmtPct(it.today_accuracy)}</td>
+      <td>${progress}</td>
+    `;
+    body.appendChild(tr);
+  });
+}
+
+async function loadPlan(){
+  const json = await api("/api/student/plan");
+  const plan = json.plan;
+
+  if(!plan){
+    document.getElementById("planTitle").innerText = "暂无学习计划";
+    document.getElementById("planTbl").style.display = "none";
+    document.getElementById("planEmpty").style.display = "block";
+    return;
+  }
+
+  document.getElementById("planEmpty").style.display = "none";
+  document.getElementById("planTbl").style.display = "table";
+  const modeText = {
+  easy: "基础巩固：题量较少，目标正确率较低，适合先夯实基础",
+  targeted: "薄弱点强化：根据诊断薄弱点生成，题量更多，目标正确率更高",
+  reminder: "提醒后练习：用于提醒后的轻量练习",
+  normal: "普通计划"
+}[plan.mode || "normal"] || "普通计划";
+
+document.getElementById("planTitle").innerText =
+  `${plan.title || "学习计划"}（${plan.start_date || ""} ~ ${plan.end_date || ""}）\n计划类型：${modeText}`;
+
+  const body = document.getElementById("planBody");
+  body.innerHTML = "";
+  (plan.items || []).forEach(it=>{
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td>${it.knowledge_point || ""}</td>
+      <td>${it.target_questions ?? 0}</td>
+      <td>${it.done_questions ?? 0}</td>
+      <td>${fmtPct(it.target_accuracy)}</td>
+      <td><button onclick="practiceByKp('${encodeURIComponent(it.knowledge_point || "")}')">去练习</button></td>
+    `;
+    body.appendChild(tr);
+  });
+}
+
+async function markRead(pushId){
+  try{
+    setErr("");
+    await api("/api/student/push/read", "POST", { push_id: pushId });
+    await loadPush(false);
+  }catch(e){
+    setErr(e.message || "标记已读失败");
+  }
+}
+
+async function loadPush(all=false){
+  try{
+    setErr("");
+    document.getElementById("pushHint").innerText = all ? "当前显示：全部推送" : "当前显示：未读推送";
+    const json = await api(all ? "/api/student/push/list?all=1" : "/api/student/push/list");
+    const items = json.items || [];
+
+    const tbody = document.getElementById("pushBody");
+    tbody.innerHTML = "";
+
+    if(items.length === 0){
+      document.getElementById("pushTbl").style.display = "none";
+      document.getElementById("pushEmpty").style.display = "block";
+      return;
+    }
+    document.getElementById("pushEmpty").style.display = "none";
+    document.getElementById("pushTbl").style.display = "table";
+
+    items.forEach(it=>{
+      const status = it.read_at ? "已读" : "未读";
+      const btn = it.read_at ? "-" : `<button onclick="markRead(${it.id})">设为已读</button>`;
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td>${it.created_at || ""}</td>
+        <td>${it.teacher_id ?? ""}</td>
+        <td>${it.knowledge_point || ""}</td>
+        <td style="text-align:left;">${(it.content || "").replaceAll("<","&lt;").replaceAll(">","&gt;")}</td>
+        <td>${status}</td>
+        <td>${btn}</td>
+      `;
+      tbody.appendChild(tr);
+    });
+  }catch(e){
+    setErr(e.message || "加载推送失败");
+  }
+}
+
+(async function init(){
+  try{
+    setErr("");
+    await loadTodayFocus();
+    await loadPlan();
+    await loadPush(false);
+  }catch(e){
+    setErr(e.message || "加载失败");
+  }
+})();
+</script>
+{% endblock %}

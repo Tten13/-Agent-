@@ -1,0 +1,183 @@
+{% extends "base.html" %}
+
+{% block title %}教师管理{% endblock %}
+
+{% block content %}
+<h2>教师管理</h2>
+
+<div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+  <div class="muted">新增 / 编辑 / 删除教师账号。</div>
+  <button onclick="location.href='/admin'">返回管理员首页</button>
+</div>
+
+<div id="err" class="error"></div>
+
+<div class="card">
+  <h3>新增教师</h3>
+  <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+    <input id="newName" placeholder="姓名" style="padding:8px;border:1px solid var(--line);border-radius:8px;">
+    <input id="newAccount" placeholder="账号（如：t001）" style="padding:8px;border:1px solid var(--line);border-radius:8px;">
+    <input id="newPwd" placeholder="密码（必填，6-50位）" style="padding:8px;border:1px solid var(--line);border-radius:8px;">
+    <button onclick="createTeacher()">新增</button>
+  </div>
+</div>
+
+<div class="card">
+  <h3>教师列表</h3>
+  <table id="tbl" style="display:none;">
+    <thead>
+      <tr>
+        <th>ID</th>
+        <th>姓名</th>
+        <th>账号</th>
+        <th>操作</th>
+      </tr>
+    </thead>
+    <tbody id="tbody"></tbody>
+  </table>
+  <div id="empty" class="muted" style="display:none;">暂无教师</div>
+</div>
+
+<div id="editModal" class="card" style="display:none;">
+  <h3>编辑教师</h3>
+  <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:10px;">
+    <input id="editId" disabled style="padding:8px;border:1px solid var(--line);border-radius:8px; width:120px;">
+    <input id="editName" placeholder="姓名" style="padding:8px;border:1px solid var(--line);border-radius:8px;">
+    <input id="editAccount" placeholder="账号" style="padding:8px;border:1px solid var(--line);border-radius:8px;">
+    <button onclick="saveEdit()">保存</button>
+    <button onclick="closeEdit()">取消</button>
+  </div>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+loadCurrentUser("admin");
+
+function setErr(msg){ document.getElementById("err").innerText = msg || ""; }
+
+async function api(url, method="GET", body=null){
+  const res = await fetch(url, {
+    method,
+    headers: body ? {"Content-Type":"application/json"} : undefined,
+    credentials:"include",
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const json = await res.json().catch(()=> ({}));
+  if(!res.ok){
+    const detail = json.detail ? ("\n\n" + json.detail) : "";
+    throw new Error((json.message || json.error || ("请求失败："+res.status)) + detail);
+  }
+  return json;
+}
+
+function normalizeTeacher(t){
+  return {
+    id: t.id ?? t.teacher_id ?? t.tid,
+    name: t.name ?? t.teacher_name ?? "",
+    account: t.account ?? t.teacher_account ?? t.username ?? ""
+  };
+}
+
+let teachers = [];
+
+async function loadTeachers(){
+  try{
+    setErr("");
+    const json = await api("/api/admin/teachers");
+    teachers = (json.teachers || json.items || []).map(normalizeTeacher);
+
+    const tbody = document.getElementById("tbody");
+    tbody.innerHTML = "";
+
+    if(teachers.length === 0){
+      document.getElementById("tbl").style.display="none";
+      document.getElementById("empty").style.display="block";
+      return;
+    }
+
+    document.getElementById("empty").style.display="none";
+    document.getElementById("tbl").style.display="table";
+
+    teachers.forEach(t=>{
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td>${t.id ?? ""}</td>
+        <td>${t.name}</td>
+        <td>${t.account}</td>
+        <td>
+          <button onclick="openEdit(${t.id})">编辑</button>
+          <button onclick="delTeacher(${t.id})">删除</button>
+        </td>
+      `;
+      tbody.appendChild(tr);
+    });
+  }catch(e){
+    setErr(e.message || "加载失败");
+  }
+}
+
+async function createTeacher(){
+  try{
+    setErr("");
+    const name = document.getElementById("newName").value.trim();
+    const account = document.getElementById("newAccount").value.trim();
+    const password = document.getElementById("newPwd").value.trim();
+    if(password.length < 6 || password.length > 50) throw new Error("密码长度需为 6-50");
+    if(!name || !account) throw new Error("姓名与账号必填");
+
+    await api("/api/admin/teachers", "POST", { name, account, password });
+
+    document.getElementById("newName").value = "";
+    document.getElementById("newAccount").value = "";
+    document.getElementById("newPwd").value = "";
+    await loadTeachers();
+  }catch(e){
+    setErr(e.message || "新增失败");
+  }
+}
+
+function openEdit(id){
+  const t = teachers.find(x => Number(x.id) === Number(id));
+  if(!t) return;
+  document.getElementById("editId").value = t.id;
+  document.getElementById("editName").value = t.name;
+  document.getElementById("editAccount").value = t.account;
+  document.getElementById("editModal").style.display = "block";
+}
+
+function closeEdit(){
+  document.getElementById("editModal").style.display = "none";
+}
+
+async function saveEdit(){
+  try{
+    setErr("");
+    const id = Number(document.getElementById("editId").value);
+    const name = document.getElementById("editName").value.trim();
+    const account = document.getElementById("editAccount").value.trim();
+    if(!id) throw new Error("缺少ID");
+    if(!name || !account) throw new Error("姓名与账号必填");
+
+    await api(`/api/admin/teachers/${id}`, "PUT", { name, account });
+    closeEdit();
+    await loadTeachers();
+  }catch(e){
+    setErr(e.message || "保存失败");
+  }
+}
+
+async function delTeacher(id){
+  try{
+    setErr("");
+    if(!confirm("确定删除该教师吗？")) return;
+    await api(`/api/admin/teachers/${id}`, "DELETE");
+    await loadTeachers();
+  }catch(e){
+    setErr(e.message || "删除失败");
+  }
+}
+
+loadTeachers();
+</script>
+{% endblock %}

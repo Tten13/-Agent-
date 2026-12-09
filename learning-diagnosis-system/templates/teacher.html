@@ -1,0 +1,277 @@
+{% extends "base.html" %}
+{% block title %}教师端{% endblock %}
+
+{% block content %}
+<h2>教师端 · Agent 教学控制台</h2>
+<div class="muted">查看班级风险概况、Agent 教学建议、待处理干预事件，并进入学生详情页进行跟进。</div>
+
+<div id="err" class="error"></div>
+
+<div class="card" style="margin-top:12px;">
+  <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+    <div>
+      <b>Agent 教学建议</b>
+      <div class="muted" style="margin-top:4px;">系统会结合当前班级风险状态、薄弱知识点和最近事件，给出本轮优先建议。</div>
+    </div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <button class="btn" type="button" onclick="loadDashboardSummary()">刷新建议</button>
+      <a class="btn" href="/teacher/risk">风险学生</a>
+    </div>
+  </div>
+  <div id="summaryBox" style="margin-top:12px;"></div>
+</div>
+
+<div class="card" style="margin-top:12px;">
+  <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+    <div>
+      <b>Agent 主动干预事件</b>
+      <div class="muted" style="margin-top:4px;">当学生在某知识点上出现持续错误或风险上升时，系统会自动生成待处理事件。</div>
+    </div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <button class="btn" type="button" onclick="loadAgentEvents()">刷新事件</button>
+    </div>
+  </div>
+  <div id="agentErr" class="error" style="margin-top:8px;"></div>
+  <div id="agentEvents" style="margin-top:8px;"></div>
+</div>
+
+<div class="card" style="margin-top:12px;">
+  <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+    <div>
+      <b>学生列表</b>
+      <div class="muted" style="margin-top:4px;">从管理员分配的师生关系中读取，可进入学生详情查看诊断、计划和Agent分析。</div>
+    </div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <button class="btn" type="button" onclick="loadList()">刷新列表</button>
+    </div>
+  </div>
+  <table style="margin-top:12px; width:100%;">
+    <thead>
+      <tr>
+        <th>学生ID</th>
+        <th>姓名</th>
+        <th>账号</th>
+        <th>Agent标记</th>
+        <th>操作</th>
+      </tr>
+    </thead>
+    <tbody id="tbody"></tbody>
+  </table>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+loadCurrentUser("teacher");
+
+function esc(s){
+  return String(s ?? "")
+    .replaceAll("&","&amp;")
+    .replaceAll("<","&lt;")
+    .replaceAll(">","&gt;");
+}
+
+function safeArray(v){
+  return Array.isArray(v) ? v : [];
+}
+
+function renderSummary(data){
+  const box = document.getElementById('summaryBox');
+  const topWeak = safeArray(data.top_weak_points);
+  const focus = safeArray(data.focus_students);
+  const events = safeArray(data.recent_events);
+
+  box.innerHTML = `
+    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:12px;">
+      <div class="card" style="margin:0; background:#fafafa;">
+        <div class="muted">当前高风险学生</div>
+        <div style="font-size:28px; font-weight:700; margin-top:6px;">${esc(data.high_risk_count ?? 0)}</div>
+      </div>
+      <div class="card" style="margin:0; background:#fafafa;">
+        <div class="muted">待处理干预事件</div>
+        <div style="font-size:28px; font-weight:700; margin-top:6px;">${esc(data.pending_event_count ?? 0)}</div>
+      </div>
+      <div class="card" style="margin:0; background:#fafafa;">
+        <div class="muted">主要薄弱点</div>
+        <div style="font-size:18px; font-weight:700; margin-top:8px;">${topWeak.length ? esc(topWeak.join(' / ')) : '暂无'}</div>
+      </div>
+      <div class="card" style="margin:0; background:#fafafa;">
+        <div class="muted">本轮推荐行动</div>
+        <div style="font-size:18px; font-weight:700; margin-top:8px;">${esc(data.recommended_action || '继续观察')}</div>
+      </div>
+    </div>
+
+    <div style="display:grid; grid-template-columns: 1.2fr 1fr; gap:12px; margin-top:12px;">
+      <div class="card" style="margin:0;">
+        <b>建议说明</b>
+        <div style="margin-top:8px; line-height:1.8;">${esc(data.reason || '暂无系统建议')}</div>
+      </div>
+      <div class="card" style="margin:0;">
+        <b>重点关注学生</b>
+        <div style="margin-top:8px; line-height:1.8;">
+          ${focus.length ? focus.map(it => `
+            <div style="padding:6px 0; border-bottom:1px solid #eee;">
+              <div><b>${esc(it.student_name || ('学生'+(it.student_id ?? '')))}</b>（ID: ${esc(it.student_id ?? '')}）</div>
+              <div class="muted" style="margin-top:4px;">${esc(it.reason || '需要优先关注')}</div>
+            </div>
+          `).join('') : '<div class="muted">暂无重点学生</div>'}
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:12px; margin-bottom:0;">
+      <b>最近 Agent 事件</b>
+      <div style="margin-top:8px; line-height:1.8;">
+        ${events.length ? events.map(it => `<div style="padding:6px 0; border-bottom:1px solid #eee;">${esc(it)}</div>`).join('') : '<div class="muted">暂无最近事件</div>'}
+      </div>
+    </div>
+  `;
+}
+
+async function loadDashboardSummary(){
+  document.getElementById('err').innerText = '';
+  const res = await fetch('/api/teacher/dashboard/summary', {credentials:'include'});
+  const json = await res.json().catch(()=>({}));
+  if(!res.ok){
+    document.getElementById('err').innerText = json.message || json.error || '加载Agent教学建议失败';
+    return;
+  }
+  renderSummary(json);
+}
+
+async function loadList(){
+  document.getElementById("err").innerText = "";
+  const [resList, resRisk] = await Promise.all([
+    fetch('/api/teacher/students', {credentials:'include'}),
+    fetch('/api/teacher/risk/students', {credentials:'include'})
+  ]);
+  const jsonList = await resList.json().catch(()=>({}));
+  const jsonRisk = await resRisk.json().catch(()=>({}));
+
+  if(!resList.ok){
+    document.getElementById("err").innerText = jsonList.message || jsonList.error || '加载失败';
+    return;
+  }
+
+  const riskMap = new Map();
+  for(const it of (jsonRisk.items || [])){
+    riskMap.set(String(it.student_id), it);
+  }
+
+  const items = jsonList.items || jsonList.students || [];
+  const tbody = document.getElementById('tbody');
+  tbody.innerHTML = '';
+
+  if(items.length === 0){
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td colspan="5" class="muted">暂无学生（请管理员分配）</td>`;
+    tbody.appendChild(tr);
+    return;
+  }
+
+  for(const it of items){
+    const sid = it.student_id ?? it.id;
+    const name = it.student_name ?? it.name ?? '';
+    const acct = it.student_account ?? it.account ?? '';
+    const risk = riskMap.get(String(sid));
+    const tag = risk ? `高风险 · ${esc((risk.top_kps || []).join(' / ') || '需优先干预')}` : '正常跟进';
+
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${esc(sid)}</td>
+      <td>${esc(name)}</td>
+      <td>${esc(acct)}</td>
+      <td>${tag}</td>
+      <td><a class="btn" href="/teacher/student/${encodeURIComponent(sid)}">查看详情</a></td>
+    `;
+    tbody.appendChild(tr);
+  }
+}
+
+function renderAgentEvents(items){
+  const box = document.getElementById('agentEvents');
+  box.innerHTML = '';
+  if(!items || items.length===0){
+    box.innerHTML = `<div class="muted">暂无待处理事件（Agent 未触发或已处理）。</div>`;
+    return;
+  }
+
+  for(const it of items){
+    const id = it.id;
+    const sid = it.student_id;
+    const kp = it.knowledge_point || '';
+    const sname = it.student_name || '';
+    const sacct = it.student_account || '';
+    const created = it.created_at ? String(it.created_at) : '';
+    const suggestion = it.suggestion || '';
+
+    const div = document.createElement('div');
+    div.className = 'card';
+    div.style.marginTop = '8px';
+    div.innerHTML = `
+      <div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+        <div>
+          <div><b>事件 #${esc(id)}</b> · 学生 ${esc(sid)} ${sname?('('+esc(sname)+')'):''} ${sacct?('· '+esc(sacct)):''}</div>
+          <div class="muted" style="margin-top:4px;">知识点：<b>${esc(kp)}</b> · 触发时间：${esc(created)}</div>
+        </div>
+        <div style="display:flex; gap:8px; align-items:flex-start;">
+          <button class="btn" type="button" onclick="approveEvent(${Number(id)})">一键推送</button>
+          <button class="btn" type="button" onclick="dismissEvent(${Number(id)})">忽略</button>
+        </div>
+      </div>
+      <pre style="white-space:pre-wrap; margin-top:8px; background:#f6f6f6; padding:8px; border-radius:8px;">${esc(suggestion)}</pre>
+    `;
+    box.appendChild(div);
+  }
+}
+
+async function loadAgentEvents(){
+  document.getElementById('agentErr').innerText='';
+  const res = await fetch('/api/teacher/agent/events?status=pending', {credentials:'include'});
+  const json = await res.json().catch(()=>({}));
+  if(!res.ok){
+    document.getElementById('agentErr').innerText = json.message || json.error || '加载干预事件失败';
+    return;
+  }
+  renderAgentEvents(json.items || []);
+}
+
+async function approveEvent(id){
+  if(!confirm('确认将该干预建议推送给学生？')) return;
+  const res = await fetch(`/api/teacher/agent/events/${id}/approve`, {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    credentials:'include',
+    body: JSON.stringify({})
+  });
+  const json = await res.json().catch(()=>({}));
+  if(!res.ok){
+    alert(json.message || json.error || '推送失败');
+    return;
+  }
+  await loadDashboardSummary();
+  await loadAgentEvents();
+}
+
+async function dismissEvent(id){
+  if(!confirm('确认忽略该干预事件？')) return;
+  const res = await fetch(`/api/teacher/agent/events/${id}/dismiss`, {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    credentials:'include',
+    body: JSON.stringify({})
+  });
+  const json = await res.json().catch(()=>({}));
+  if(!res.ok){
+    alert(json.message || json.error || '操作失败');
+    return;
+  }
+  await loadDashboardSummary();
+  await loadAgentEvents();
+}
+
+loadDashboardSummary();
+loadList();
+loadAgentEvents();
+</script>
+{% endblock %}
